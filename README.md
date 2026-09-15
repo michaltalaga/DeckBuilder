@@ -17,10 +17,11 @@ Scryfall bulk data and deploys the site to Cloudflare Pages.
 1. **Card index** (`deckbuilder data build`): downloads Scryfall's `default_cards` and `oracle_tags`
    bulk files, keeps one canonical printing per playable card, tags cards with rules from
    `config/tags.yaml` merged with Scryfall Tagger community tags (`config/oracle-tag-map.yaml`), and
-   writes a versioned static index (`cards.json`, `meta.json`, `printing-ids.bin`, per-set printing
-   shards, `manifest.json`).
+   writes a versioned static index (`cards.json`, `meta.json`, `printing-ids.bin`, `arena-ids.bin`,
+   per-set printing shards, `manifest.json`).
 2. **Collection import**: the export format is detected from the header; rows are matched by
-   set + collector number, Scryfall id, exact name, face name, then a conservative fuzzy match.
+   Arena card id, set + collector number, Scryfall id, exact name, face name, then a conservative
+   fuzzy match. MTG Arena `Player.log` files are read too (see below).
 3. **Feasibility**: every archetype (`config/archetypes/*.yaml`) is scored in each allowed color
    combination. Engines are gates: an archetype without its engine cards is not offered.
 4. **Assembly**: a quota-driven greedy pass fills the spell slots by archetype fit, quotas and the
@@ -28,6 +29,21 @@ Scryfall bulk data and deploys the site to Cloudflare Pages.
    records its score parts, the quotas it advanced and the alternatives it beat.
 5. **Output**: deck pages in the app (Polish or English), Moxfield and Archidekt paste text, and
    Markdown reports from the CLI.
+
+### Importing from MTG Arena
+
+Arena writes `%USERPROFILE%\AppData\LocalLow\Wizards Of The Coast\MTGA\Player.log` (and
+`Player-prev.log` from the previous run) when **Options → Account → Detailed Logs (Plugin Support)**
+is on; the file is rewritten at every start. Since 2021 the client no longer logs the whole
+collection, so the importer reads what is still there: the legacy `PlayerInventory.GetPlayerCardsV3`
+dump when an old log has one, every deck the player owns (the start-up deck cache, deck saves, event
+decks and courses; WotC net decks and the precon catalog are skipped) and limited card pools.
+Deck-derived quantities are the most copies used in one deck, a lower bound of what is owned.
+
+Arena card ids (`grpId`) map to cards through Scryfall's `arena_id`, stored in `arena-ids.bin`;
+Alchemy "A-" rebalances map to their paper card. The app keeps only the compact
+`{"source":"mtga-log",…}` JSON it extracts, never the log. That JSON, or a plain `{"<grpId>": count}`
+export from another tracker, can also be pasted or given to `suggest`.
 
 ## Repository layout
 

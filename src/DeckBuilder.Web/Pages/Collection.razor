@@ -1,4 +1,6 @@
 @page "/"
+@using System.Text
+@using DeckBuilder.Core.Arena
 @inherits StateComponent
 @inject DeckWorkflow Workflow
 @inject HttpClient Http
@@ -18,6 +20,17 @@
     <div class="d-flex justify-end mt-2">
         <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ImportPastedAsync" Disabled="@(State.Importing || string.IsNullOrWhiteSpace(_pasted))">@T["collection.import"]</MudButton>
     </div>
+</MudPaper>
+
+<MudPaper Class="pa-3 mb-3" Elevation="1">
+    <MudText Typo="Typo.subtitle1" Class="mb-1">@T["collection.arena.title"]</MudText>
+    <MudText Typo="Typo.body2" Class="muted mb-2">@T["collection.arena.intro"]</MudText>
+    <div class="d-flex flex-wrap align-center" style="gap: 8px;">
+        <InputFile id="arena-log" OnChange="OnArenaLogAsync" accept=".log,.txt,.json" multiple style="display:none" />
+        <MudButton HtmlTag="label" for="arena-log" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.SportsEsports" Disabled="@State.Importing">@T["collection.arena.upload"]</MudButton>
+    </div>
+    <MudText Typo="Typo.caption" Class="muted d-block mt-2">@T["collection.arena.path"] <code>%USERPROFILE%\AppData\LocalLow\Wizards Of The Coast\MTGA\Player.log</code></MudText>
+    <MudText Typo="Typo.caption" Class="muted d-block">@T["collection.arena.note"]</MudText>
 </MudPaper>
 
 @if (State.Importing)
@@ -44,6 +57,9 @@
 }
 
 @code {
+    private const int MaxArenaFiles = 10;
+    private const long MaxArenaLogBytes = 1L << 30;
+
     private string _pasted = "";
 
     private async Task OnFileAsync(InputFileChangeEventArgs e)
@@ -53,6 +69,34 @@
         using var reader = new StreamReader(file.OpenReadStream(20 * 1024 * 1024));
         var text = await reader.ReadToEndAsync();
         await ImportAsync(text);
+    }
+
+    /// <summary>Streams Player.log files (tens of MB) through the Arena parser; only the extracted cards are kept.</summary>
+    private async Task OnArenaLogAsync(InputFileChangeEventArgs e)
+    {
+        if (e.FileCount == 0) return;
+        State.Importing = true;
+        State.ImportError = null;
+        State.Notify();
+        var arena = new ArenaCollection();
+        try
+        {
+            foreach (var file in e.GetMultipleFiles(MaxArenaFiles))
+            {
+                await using var stream = file.OpenReadStream(MaxArenaLogBytes);
+                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 1 << 16);
+                await ArenaLogParser.ParseAsync(reader, arena);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            State.ImportError = "arena-read";
+            State.Importing = false;
+            State.Notify();
+            return;
+        }
+        await Workflow.ImportArenaAsync(arena);
+        AnnounceImport();
     }
 
     private Task ImportPastedAsync() => ImportAsync(_pasted);
@@ -67,10 +111,13 @@
     private async Task ImportAsync(string text)
     {
         await Workflow.ImportAsync(text, null);
-        if (State.HasCollection)
-        {
-            Snackbar.Add($"{T["collection.matched"]}: {State.Collection!.Report.MatchedCards} {T["collection.cards"]}", Severity.Success);
-            Nav.NavigateTo("decks");
-        }
+        AnnounceImport();
+    }
+
+    private void AnnounceImport()
+    {
+        if (!State.HasCollection) return;
+        Snackbar.Add($"{T["collection.matched"]}: {State.Collection!.Report.MatchedCards} {T["collection.cards"]}", Severity.Success);
+        Nav.NavigateTo("decks");
     }
 }

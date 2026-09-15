@@ -89,14 +89,15 @@ public class IndexBuildTests : IAsyncLifetime
     [Fact]
     public void KeepsOnlyPlayableCardsOnceEach()
     {
-        Assert.Equal(19, _report.PrintingsSeen);
+        Assert.Equal(20, _report.PrintingsSeen);
         Assert.Equal(12, _report.Cards);
         Assert.Equal(12, _index.Cards.Length);
         Assert.Empty(_index.FindByName("goblin"));
         Assert.Empty(_index.FindByName("oracle of the alpha"));
+        Assert.Empty(_index.FindByName("a lightning bolt"));
         Assert.Empty(_index.FindByName("chicken egg"));
         Assert.Equal(1, _report.Skipped["layout:token"]);
-        Assert.Equal(1, _report.Skipped["set-type:alchemy"]);
+        Assert.Equal(2, _report.Skipped["set-type:alchemy"]);
         Assert.Equal(1, _report.Skipped["set-type:funny"]);
         Assert.Equal(0, _report.ImageUrlMismatches);
     }
@@ -206,5 +207,27 @@ public class IndexBuildTests : IAsyncLifetime
         var manifestJson = await File.ReadAllTextAsync(Path.Combine(_outDir, "manifest.json"));
         using var doc = JsonDocument.Parse(manifestJson);
         Assert.Equal(_report.Version, doc.RootElement.GetProperty("version").GetString());
+    }
+
+    [Fact]
+    public async Task WritesArenaIdsIncludingRebalancedNames()
+    {
+        Assert.Equal("arena-ids.bin", Path.GetFileName(_manifest.ArenaIds.Path));
+        Assert.Equal(4, _report.ArenaIds);
+        Assert.Equal(1, _report.ArenaIdsFromRebalanced);
+        var arenaIds = await IndexFiles.LoadArenaIdsAsync(_outDir, _manifest);
+        Assert.Equal(4, arenaIds.Count);
+        var bolt = Card("Lightning Bolt");
+        Assert.True(arenaIds.TryResolve(70001, out var first));
+        Assert.Equal(bolt.Id, first);
+        Assert.True(arenaIds.TryResolve(70002, out var second));
+        Assert.Equal(bolt.Id, second);
+        // "A-Lightning Bolt" is an Alchemy rebalance: owning it on Arena means owning the paper card.
+        Assert.True(arenaIds.TryResolve(70003, out var rebalanced));
+        Assert.Equal(bolt.Id, rebalanced);
+        Assert.True(arenaIds.TryResolve(70005, out var giant));
+        Assert.Equal(Card("Bonecrusher Giant // Stomp").Id, giant);
+        // An Alchemy-only card with no paper counterpart stays unmapped.
+        Assert.False(arenaIds.TryResolve(70004, out _));
     }
 }

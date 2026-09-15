@@ -99,6 +99,27 @@ public class MatcherTests
         Assert.Equal("token", collection.Report.Excluded[0].Reason);
     }
 
+    [Fact]
+    public void MatchesArenaIdsThroughTheArenaMapAndReportsUnknownOnes()
+    {
+        var index = BuildIndex();
+        var bolt = index.FindByName("lightning bolt")[0];
+        var arenaIds = ArenaIdMap.FromPairs([(70001, bolt.Id)]);
+        var rows = new List<CollectionRow>
+        {
+            new(1, "", 4, null, null, null, Finish.Unknown, null, 70001),
+            new(2, "", 1, null, null, null, Finish.Unknown, null, 99999),
+        };
+        var collection = new CollectionMatcher(index, null, arenaIds).Match(rows);
+        var owned = Assert.Single(collection.Cards);
+        Assert.Equal("Lightning Bolt", owned.Card.Name);
+        Assert.Equal(MatchMethod.ArenaId, owned.Printings[0].Method);
+        Assert.Equal(1, collection.Report.ByMethod[MatchMethod.ArenaId]);
+        var unmatched = Assert.Single(collection.Report.Unmatched);
+        Assert.Equal("Arena #99999", unmatched.Name);
+        Assert.Null(unmatched.Suggestion);
+    }
+
     private sealed class FakeLookup : IPrintingLookup
     {
         private readonly Dictionary<(string, string), (int, string)> _entries = new();

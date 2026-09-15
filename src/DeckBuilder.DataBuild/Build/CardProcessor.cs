@@ -71,6 +71,9 @@ public sealed class ProcessedCard
 
 public sealed record PrintingRecord(string Set, string CollectorNumber, string OracleId, string PrintingId);
 
+/// <summary>A printing that exists on MTG Arena: its Arena card id (grpId), oracle id and name (the name places "A-" rebalanced cards).</summary>
+public sealed record ArenaPrinting(int ArenaId, string OracleId, string Name);
+
 /// <summary>Aggregates every printing of the bulk file into one canonical entry per oracle id and filters non-playables.</summary>
 public sealed class CardProcessor
 {
@@ -98,12 +101,16 @@ public sealed class CardProcessor
 
     private readonly Dictionary<string, Aggregate> _byOracle = new(StringComparer.Ordinal);
     private readonly List<PrintingRecord> _printings = new();
+    private readonly List<ArenaPrinting> _arena = new();
 
     public Dictionary<string, int> Skipped { get; } = new(StringComparer.Ordinal);
 
     public int PrintingsSeen { get; private set; }
 
     public IReadOnlyList<PrintingRecord> Printings => _printings;
+
+    /// <summary>Every printing with an Arena id, including Alchemy rebalances and digital-only printings the index skips.</summary>
+    public IReadOnlyList<ArenaPrinting> ArenaPrintings => _arena;
 
     public void Add(ScryfallCard card)
     {
@@ -114,6 +121,7 @@ public sealed class CardProcessor
             Skip("no-oracle-id");
             return;
         }
+        if (card.ArenaId is { } arenaId) _arena.Add(new ArenaPrinting(arenaId, oracleId, card.Name));
         if (ExcludedLayouts.Contains(card.Layout))
         {
             Skip("layout:" + card.Layout);

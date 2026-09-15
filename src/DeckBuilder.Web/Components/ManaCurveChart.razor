@@ -1,0 +1,24 @@
+@inherits StateComponent
+
+@{
+    var max = Math.Max(1, Math.Max(Curve.Max(), Target.Max()));
+}
+<div class="curve">
+    @for (var b = 0; b < Curve.Length; b++)
+    {
+        var bucket = b;
+        <div class="curve-col">
+            <span class="curve-value">@Curve[bucket]</span>
+            <div class="curve-bars">
+                <div class="curve-bar" style="height:@(Math.Round(100.0 * Curve[bucket] / max))%"></div>
+                <div class="curve-bar target" style="height:@(Math.Round(100.0 * Target[bucket] / max))%" title="@T["deck.target"]: @Target[bucket]"></div>
+            </div>
+            <span class="curve-label">@Texts.BucketLabel(bucket)</span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public int[] Curve { get; set; } = [];
+    [Parameter, EditorRequired] public int[] Target { get; set; } = [];
+}

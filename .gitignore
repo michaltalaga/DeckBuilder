@@ -1,0 +1,29 @@
+# Build output
+bin/
+obj/
+artifacts/
+publish/
+TestResults/
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo
+.claude/settings.local.json
+
+# Generated card index (built by `deckbuilder data build`, deployed by CI)
+src/DeckBuilder.Web/wwwroot/data/
+
+# Local Scryfall bulk cache
+.cache/
+
+# API database and secrets
+App_Data/
+*.db
+*.db-shm
+*.db-wal
+
+# Machine-local API settings (Google client id/secret)
+src/DeckBuilder.Api/appsettings.Local.json
+src/DeckBuilder.Api/appsettings.Development.json

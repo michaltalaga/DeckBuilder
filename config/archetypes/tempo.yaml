@@ -1,0 +1,29 @@
+id: tempo
+name: { en: "Tempo", pl: "Tempo" }
+description:
+  en: "Cheap evasive threats backed by cheap interaction: counter, bounce and burn what matters."
+  pl: "Tanie stwory z uchylaniem wsparte tanią interakcją: kontruj, odbijaj i pal to, co ważne."
+colors: { core: U, secondary: [W, R, G, B], maxColors: 2 }
+requirements:
+  engines:
+    - { tag: evasive, type: Creature, mvMax: 3, minCards: 4, weight: 2.5 }
+    - { role: CheapInteraction, minCards: 3, weight: 2.0 }
+  payoffs:
+    - { tag: spell-cast-trigger, weight: 1.5 }
+  fuel:
+    - { tag: haste-or-flash, weight: 1.0 }
+    - { tag: counterspell, weight: 1.0 }
+    - { tag: bounce, weight: 1.0 }
+    - { tag: card-draw, mvMax: 2, weight: 0.8 }
+  support:
+    - { tag: burn, weight: 0.8 }
+    - { tag: removal-creature, mvMax: 2, weight: 0.8 }
+  avoid:
+    - { mvMin: 5, weight: -3.0, hardExclude: true }
+    - { tag: board-wipe, weight: -2.0 }
+quotas:
+  - { tag: evasive, type: Creature, min: 12, priority: 3 }
+  - { role: CheapInteraction, min: 8, priority: 3 }
+  - { type: Creature, min: 16, priority: 1 }
+curve: { "1": 10, "2": 14, "3": 8, "4": 4, "5+": 0 }
+lands: { min: 20, max: 22 }

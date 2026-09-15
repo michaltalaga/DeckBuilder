@@ -1,0 +1,73 @@
+@inherits StateComponent
+
+<MudText Typo="Typo.body2" Class="muted mb-2">
+    @T["collection.provider"] <b>@Parsed.ProviderName</b> · @Report.TotalRows @T["collection.rows"] · @Report.MatchedCards @T["collection.cards"] · @Report.MatchedCopies @T["collection.copies"]
+</MudText>
+<div class="d-flex flex-wrap mb-3" style="gap: 6px;">
+    <MudChip T="string" Color="Color.Success" Variant="Variant.Filled" Size="Size.Small">@T["collection.matched"]: @Report.MatchedRows</MudChip>
+    @if (Report.Fuzzy.Count > 0)
+    {
+        <MudChip T="string" Color="Color.Warning" Variant="Variant.Filled" Size="Size.Small">@T["collection.fuzzy"]: @Report.Fuzzy.Count</MudChip>
+    }
+    @if (Report.Unmatched.Count > 0)
+    {
+        <MudChip T="string" Color="Color.Error" Variant="Variant.Filled" Size="Size.Small">@T["collection.unmatched"]: @Report.Unmatched.Count</MudChip>
+    }
+    @if (Report.Excluded.Count > 0)
+    {
+        <MudChip T="string" Color="Color.Default" Variant="Variant.Filled" Size="Size.Small">@T["collection.excluded"]: @Report.Excluded.Count</MudChip>
+    }
+</div>
+
+@if (Report.Fuzzy.Count + Report.Unmatched.Count + Report.Excluded.Count > 0)
+{
+    <MudExpansionPanels Dense="true" Elevation="0" Class="mb-3">
+        @if (Report.Fuzzy.Count > 0)
+        {
+            <MudExpansionPanel Text="@($"{T["collection.fuzzy"]} ({Report.Fuzzy.Count})")">
+                <MudText Typo="Typo.caption" Class="muted">@T["collection.fuzzy.help"]</MudText>
+                <ul class="mt-1" style="padding-left: 1.2em;">
+                    @foreach (var f in Report.Fuzzy)
+                    {
+                        <li><span class="muted">@T["collection.line"] @f.Line:</span> @f.RawName → <b>@f.Card.Name</b></li>
+                    }
+                </ul>
+            </MudExpansionPanel>
+        }
+        @if (Report.Unmatched.Count > 0)
+        {
+            <MudExpansionPanel Text="@($"{T["collection.unmatched"]} ({Report.Unmatched.Count})")">
+                <MudText Typo="Typo.caption" Class="muted">@T["collection.unmatched.help"]</MudText>
+                <ul class="mt-1" style="padding-left: 1.2em;">
+                    @foreach (var u in Report.Unmatched)
+                    {
+                        <li>
+                            <span class="muted">@T["collection.line"] @u.Line:</span> @u.Name ×@u.Quantity
+                            @if (u.Suggestion is not null)
+                            {
+                                <span class="muted"> (@T["collection.suggestion"] <b>@u.Suggestion</b>?)</span>
+                            }
+                        </li>
+                    }
+                </ul>
+            </MudExpansionPanel>
+        }
+        @if (Report.Excluded.Count > 0)
+        {
+            <MudExpansionPanel Text="@($"{T["collection.excluded"]} ({Report.Excluded.Count})")">
+                <MudText Typo="Typo.caption" Class="muted">@T["collection.excluded.help"]</MudText>
+                <ul class="mt-1" style="padding-left: 1.2em;">
+                    @foreach (var e in Report.Excluded)
+                    {
+                        <li><span class="muted">@T["collection.line"] @e.Line:</span> @e.Name ×@e.Quantity <span class="muted">(@e.Reason)</span></li>
+                    }
+                </ul>
+            </MudExpansionPanel>
+        }
+    </MudExpansionPanels>
+}
+
+@code {
+    [Parameter, EditorRequired] public MatchReport Report { get; set; } = null!;
+    [Parameter, EditorRequired] public DeckBuilder.Core.Csv.ParsedCollection Parsed { get; set; } = null!;
+}

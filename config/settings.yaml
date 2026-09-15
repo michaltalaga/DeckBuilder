@@ -1,0 +1,33 @@
+# Engine constants (see DeckBuilder.Core.Archetypes.EngineSettings). Compiled into meta.json.
+feasibility:
+  engineWeight: 0.35
+  payoffWeight: 0.20
+  fuelWeight: 0.20
+  supportWeight: 0.10
+  depthWeight: 0.10
+  manaWeight: 0.05
+  engineCopiesNorm: 8
+  payoffCopiesNorm: 8
+  fuelCopiesNorm: 16
+  removalCopiesNorm: 6
+  depthCardsNorm: 36
+  dualCopiesNorm: 4
+  twoColorManaBase: 0.7
+  threeColorManaBase: 0.5
+assembly:
+  landIntercept: 17
+  landSlope: 2.2
+  fillerMaxMv: 3
+  minSourcesPerColor: 3
+  doublePipSourcesWarning: 8
+  runnersUp: 3
+  nonbasicReserve: 4
+  enterTappedPenalty: 0.5
+  xSpellMv: 3
+coherence:
+  synergy: 0.5
+  engineDensity: 0.2
+  curveFit: 0.2
+  manaQuality: 0.1
+  engineCopiesNorm: 8
+  sourcesNorm: 8

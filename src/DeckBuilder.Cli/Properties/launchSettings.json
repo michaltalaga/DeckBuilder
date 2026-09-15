@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "data build": {
+      "commandName": "Project",
+      "workingDirectory": "$(SolutionDir)",
+      "commandLineArgs": "data build --out artifacts/data --cache .cache/scryfall"
+    },
+    "suggest sample": {
+      "commandName": "Project",
+      "workingDirectory": "$(SolutionDir)",
+      "commandLineArgs": "suggest src/DeckBuilder.Web/wwwroot/sample/collection-sample.csv --data artifacts/data --out artifacts/out"
+    },
+    "card": {
+      "commandName": "Project",
+      "workingDirectory": "$(SolutionDir)",
+      "commandLineArgs": "card \"Blood Artist\" --data artifacts/data"
+    }
+  }
+}

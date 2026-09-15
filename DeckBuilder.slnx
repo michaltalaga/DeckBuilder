@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DeckBuilder.Api/DeckBuilder.Api.csproj" />
+    <Project Path="src/DeckBuilder.Cli/DeckBuilder.Cli.csproj" />
+    <Project Path="src/DeckBuilder.Core/DeckBuilder.Core.csproj" />
+    <Project Path="src/DeckBuilder.DataBuild/DeckBuilder.DataBuild.csproj" />
+    <Project Path="src/DeckBuilder.Web/DeckBuilder.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DeckBuilder.Api.Tests/DeckBuilder.Api.Tests.csproj" />
+    <Project Path="tests/DeckBuilder.Core.Tests/DeckBuilder.Core.Tests.csproj" />
+    <Project Path="tests/DeckBuilder.DataBuild.Tests/DeckBuilder.DataBuild.Tests.csproj" />
+    <Project Path="tests/DeckBuilder.Web.Tests/DeckBuilder.Web.Tests.csproj" />
+  </Folder>
+</Solution>

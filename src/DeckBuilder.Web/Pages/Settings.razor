@@ -1,0 +1,101 @@
+@page "/settings"
+@inherits StateComponent
+@inject DeckWorkflow Workflow
+@inject BrowserServices Browser
+@inject IAppStorage Storage
+@inject NavigationManager Nav
+@inject AuthService Auth
+
+<MudText Typo="Typo.h5" Class="mb-3">@T["settings.title"]</MudText>
+
+@if (State.AuthAvailable)
+{
+    <MudPaper Class="pa-3 mb-3" Elevation="1">
+        <MudText Typo="Typo.subtitle2" Class="mb-1">@T["account.title"]</MudText>
+        @if (State.User is null)
+        {
+            <MudText Typo="Typo.body2" Class="muted mb-2">@T["account.anonymous"]</MudText>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Custom.Brands.Google" OnClick="SignIn">@T["account.signin.google"]</MudButton>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mb-2">@T["account.signedin"] <b>@State.User.Name</b> (@State.User.Email)</MudText>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Logout" OnClick="@(() => Auth.LogoutAsync())">@T["account.signout"]</MudButton>
+        }
+    </MudPaper>
+}
+
+<MudPaper Class="pa-3 mb-3" Elevation="1">
+    <MudSelect T="string" Label="@T["settings.language"]" Value="@(State.Language == Language.Pl ? "pl" : "en")" ValueChanged="OnLanguageAsync" Variant="Variant.Outlined" Class="mb-3">
+        <MudSelectItem T="string" Value="@("en")">English</MudSelectItem>
+        <MudSelectItem T="string" Value="@("pl")">Polski</MudSelectItem>
+    </MudSelect>
+
+    <MudSelect T="string" Label="@T["settings.format"]" Value="@(State.Format is { } f ? Formats.Key(f) : "any")" ValueChanged="OnFormatAsync" Variant="Variant.Outlined" Class="mb-3">
+        <MudSelectItem T="string" Value="@("any")">@T["settings.format.any"]</MudSelectItem>
+        @foreach (var format in Formats.All.Where(x => x != Format.Commander))
+        {
+            <MudSelectItem T="string" Value="@Formats.Key(format)">@FormatName(format)</MudSelectItem>
+        }
+    </MudSelect>
+
+    <MudSelect T="string" Label="@T["settings.theme"]" Value="@State.Theme.ToString().ToLowerInvariant()" ValueChanged="OnThemeAsync" Variant="Variant.Outlined">
+        <MudSelectItem T="string" Value="@("system")">@T["settings.theme.system"]</MudSelectItem>
+        <MudSelectItem T="string" Value="@("light")">@T["settings.theme.light"]</MudSelectItem>
+        <MudSelectItem T="string" Value="@("dark")">@T["settings.theme.dark"]</MudSelectItem>
+    </MudSelect>
+</MudPaper>
+
+<MudPaper Class="pa-3 mb-3" Elevation="1">
+    <MudText Typo="Typo.subtitle2" Class="mb-1">@T["settings.data"]</MudText>
+    @if (State.Manifest is { } m)
+    {
+        <MudText Typo="Typo.body2">@T["settings.data.version"]: <span class="mono">@m.Version</span></MudText>
+        <MudText Typo="Typo.body2">@T["settings.data.updated"]: @m.ScryfallUpdatedAt</MudText>
+        <MudText Typo="Typo.body2">@m.CardCount @T["settings.data.cards"]</MudText>
+    }
+    <MudButton Variant="Variant.Outlined" Class="mt-2" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => Nav.NavigateTo(Nav.Uri, forceLoad: true))">@T["settings.data.reload"]</MudButton>
+</MudPaper>
+
+<MudPaper Class="pa-3 mb-3" Elevation="1">
+    <MudText Typo="Typo.subtitle2" Class="mb-1">@T["settings.storage"]</MudText>
+    <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteSweep" OnClick="ClearAsync">@T["settings.storage.clear"]</MudButton>
+</MudPaper>
+
+<MudPaper Class="pa-3 mb-3" Elevation="0">
+    <MudText Typo="Typo.subtitle2" Class="mb-1">@T["settings.about"]</MudText>
+    <MudText Typo="Typo.body2" Class="muted">@T["settings.about.text"]</MudText>
+</MudPaper>
+
+@code {
+    private static string FormatName(Format f) => f switch
+    {
+        Format.Standard => "Standard",
+        Format.Pioneer => "Pioneer",
+        Format.Modern => "Modern",
+        Format.Legacy => "Legacy",
+        Format.Vintage => "Vintage",
+        Format.Pauper => "Pauper",
+        _ => f.ToString(),
+    };
+
+    private void SignIn() => Nav.NavigateTo(AuthService.LoginUrl("google", "/settings"), forceLoad: true);
+
+    private Task OnLanguageAsync(string value) => Workflow.SetLanguageAsync(value == "pl" ? Language.Pl : Language.En);
+
+    private Task OnFormatAsync(string value) => Workflow.SetFormatAsync(Formats.TryParse(value, out var f) ? f : null);
+
+    private async Task OnThemeAsync(string value)
+    {
+        State.Theme = value switch { "dark" => ThemeMode.Dark, "light" => ThemeMode.Light, _ => ThemeMode.System };
+        await Browser.SetThemeAsync(value);
+        State.Notify();
+    }
+
+    private async Task ClearAsync()
+    {
+        await Workflow.ClearCollectionAsync();
+        await Storage.ClearAsync();
+        Nav.NavigateTo("", forceLoad: true);
+    }
+}

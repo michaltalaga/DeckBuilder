@@ -1,0 +1,40 @@
+@inherits StateComponent
+@inject NavigationManager Nav
+@implements IDisposable
+
+<div class="db-navbtn @(IsActive("") ? "active" : "")" @onclick="@(() => Nav.NavigateTo(""))">
+    <MudIcon Icon="@Icons.Material.Filled.Inventory2" Size="Size.Small" />
+    <span>@T["nav.collection"]</span>
+</div>
+<div class="db-navbtn @(IsActive("decks") ? "active" : "")" @onclick="@(() => Nav.NavigateTo("decks"))">
+    <MudIcon Icon="@Icons.Material.Filled.Style" Size="Size.Small" />
+    <span>@T["nav.decks"]</span>
+</div>
+<div class="db-navbtn @(IsActive("settings") ? "active" : "")" @onclick="@(() => Nav.NavigateTo("settings"))">
+    <MudIcon Icon="@Icons.Material.Filled.Settings" Size="Size.Small" />
+    <span>@T["nav.settings"]</span>
+</div>
+
+@code {
+    [Parameter] public bool Bottom { get; set; }
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => StateHasChanged();
+
+    private bool IsActive(string path)
+    {
+        var current = Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].TrimEnd('/');
+        return path.Length == 0 ? current.Length == 0 : current.StartsWith(path, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public override void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+        base.Dispose();
+    }
+}

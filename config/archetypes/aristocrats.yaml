@@ -1,0 +1,32 @@
+id: aristocrats
+name: { en: "Aristocrats", pl: "Arystokraci" }
+description:
+  en: "Sacrifice your own creatures for value: outlets, death triggers and drain effects."
+  pl: "Poświęcaj własne stwory dla przewagi: ujścia, wyzwalacze śmierci i wysysanie życia."
+colors: { core: B, secondary: [W, R, G], maxColors: 2 }
+requirements:
+  engines:
+    - { tag: sac-outlet, minCards: 2, weight: 3.0 }
+    - { tag: dies-trigger, minCards: 2, weight: 3.0 }
+  payoffs:
+    - { tag: drain, weight: 2.0 }
+  fuel:
+    - { tag: self-dies-value, weight: 1.5 }
+    - { tag: token-maker, weight: 1.5 }
+    - { tag: recursion, weight: 1.0 }
+    - { role: CheapCreature, weight: 0.5 }
+  support:
+    - { tag: removal-creature, weight: 1.0 }
+    - { tag: edict, weight: 1.0 }
+    - { tag: card-draw, weight: 0.5 }
+  avoid:
+    - { tag: board-wipe, weight: -3.0, hardExclude: true }
+    - { tag: counterspell, weight: -1.0 }
+quotas:
+  - { tag: sac-outlet, min: 4, priority: 3 }
+  - { tag: dies-trigger, min: 4, priority: 3 }
+  - { role: Fuel, min: 12, priority: 2 }
+  - { role: Removal, min: 4, priority: 2 }
+  - { type: Creature, min: 20, priority: 1 }
+curve: { "1": 6, "2": 12, "3": 9, "4": 6, "5+": 3 }
+lands: { min: 22, max: 24 }

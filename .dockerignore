@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+.cache/
+artifacts/
+.git/
+.claude/
+**/App_Data/
+src/DeckBuilder.Api/appsettings.Local.json
+src/DeckBuilder.Api/appsettings.Development.json

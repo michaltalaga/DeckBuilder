@@ -1,0 +1,179 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using DeckBuilder.Core.Index;
+using DeckBuilder.Core.Model;
+
+namespace DeckBuilder.DataBuild.Build;
+
+/// <summary>Serializes processed cards into the versioned static index folder and writes the manifest.</summary>
+public static class IndexWriter
+{
+    public static IndexDocument ToDocument(IReadOnlyList<ProcessedCard> cards)
+    {
+        var n = cards.Count;
+        var doc = new IndexDocument
+        {
+            Count = n,
+            Name = new string[n],
+            ManaCost = new string[n],
+            Cmc = new int[n],
+            Mv = new int[n],
+            Types = new int[n],
+            TypeLine = new string[n],
+            Colors = new int[n],
+            Identity = new int[n],
+            Produced = new int[n],
+            Legal = new int[n],
+            Rarity = new int[n],
+            Power = new int[n],
+            Toughness = new int[n],
+            Rank = new int[n],
+            Set = new string[n],
+            Number = new string[n],
+            Layout = new int[n],
+            FaceOff = new int[n + 1],
+            TagOff = new int[n + 1],
+        };
+        var faceName = new List<string>();
+        var faceCost = new List<string>();
+        var faceType = new List<string>();
+        var tagVal = new List<int>();
+        for (var i = 0; i < n; i++)
+        {
+            var c = cards[i];
+            doc.Name[i] = c.Name;
+            doc.ManaCost[i] = c.PrimaryManaCost;
+            doc.Cmc[i] = c.Cmc;
+            doc.Mv[i] = c.EffectiveMv;
+            doc.Types[i] = (int)c.Types;
+            doc.TypeLine[i] = c.TypeLine;
+            doc.Colors[i] = (int)c.Colors;
+            doc.Identity[i] = (int)c.Identity;
+            doc.Produced[i] = (int)c.Produced;
+            doc.Legal[i] = c.LegalityMask;
+            doc.Rarity[i] = (int)c.Rarity;
+            doc.Power[i] = c.Power;
+            doc.Toughness[i] = c.Toughness;
+            doc.Rank[i] = c.EdhrecRank;
+            doc.Set[i] = c.Set;
+            doc.Number[i] = c.CollectorNumber;
+            doc.Layout[i] = (int)c.Layout;
+            doc.FaceOff[i] = faceName.Count;
+            if (c.Faces.Length > 1)
+            {
+                foreach (var f in c.Faces)
+                {
+                    faceName.Add(f.Name);
+                    faceCost.Add(f.ManaCost);
+                    faceType.Add(f.TypeLine);
+                }
+            }
+            doc.TagOff[i] = tagVal.Count;
+            foreach (var t in c.Tags.OrderBy(t => t.TagId))
+                tagVal.Add(IndexDocument.EncodeTag(t.TagId, t.RuleId, (int)t.Sources));
+        }
+        doc.FaceOff[n] = faceName.Count;
+        doc.TagOff[n] = tagVal.Count;
+        doc.FaceName = faceName.ToArray();
+        doc.FaceCost = faceCost.ToArray();
+        doc.FaceType = faceType.ToArray();
+        doc.TagVal = tagVal.ToArray();
+        return doc;
+    }
+
+    public static Dictionary<string, Dictionary<string, PrintingEntry>> BuildShards(IReadOnlyList<ProcessedCard> cards, IReadOnlyList<PrintingRecord> printings)
+    {
+        var indexByOracle = new Dictionary<string, int>(cards.Count, StringComparer.Ordinal);
+        for (var i = 0; i < cards.Count; i++) indexByOracle[cards[i].OracleId] = i;
+        var shards = new Dictionary<string, Dictionary<string, PrintingEntry>>(StringComparer.Ordinal);
+        foreach (var p in printings)
+        {
+            if (!indexByOracle.TryGetValue(p.OracleId, out var cardIndex)) continue;
+            if (!shards.TryGetValue(p.Set, out var shard)) shards[p.Set] = shard = new Dictionary<string, PrintingEntry>(StringComparer.Ordinal);
+            if (!shard.ContainsKey(p.CollectorNumber)) shard[p.CollectorNumber] = new PrintingEntry { C = cardIndex, P = p.PrintingId };
+        }
+        return shards;
+    }
+
+    public static byte[] PrintingIdBlob(IReadOnlyList<ProcessedCard> cards)
+    {
+        var blob = new byte[cards.Count * 16];
+        for (var i = 0; i < cards.Count; i++)
+        {
+            if (!Guid.TryParse(cards[i].CanonicalPrintingId, out var guid)) continue;
+            guid.TryWriteBytes(blob.AsSpan(i * 16, 16));
+        }
+        return blob;
+    }
+
+    public sealed record WrittenIndex(string Version, string VersionDir, IndexManifest Manifest);
+
+    /// <summary>Writes cards.json, meta.json, printing-ids.bin and shards under a content-hashed version folder, then manifest.json.</summary>
+    public static async Task<WrittenIndex> WriteAsync(string outDir, IReadOnlyList<ProcessedCard> cards, IReadOnlyList<PrintingRecord> printings, IndexMeta meta, bool keepOld, CancellationToken ct)
+    {
+        var doc = ToDocument(cards);
+        var shards = BuildShards(cards, printings);
+        var blob = PrintingIdBlob(cards);
+
+        doc.Version = "";
+        meta.Version = "";
+        meta.CardCount = cards.Count;
+        meta.PrintingCount = printings.Count;
+        var cardsBytes = JsonSerializer.SerializeToUtf8Bytes(doc, IndexJsonContext.Default.IndexDocument);
+        var metaBytes = JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta);
+        var shardBytes = shards.OrderBy(s => s.Key, StringComparer.Ordinal)
+            .Select(s => (s.Key, Bytes: JsonSerializer.SerializeToUtf8Bytes(s.Value, IndexJsonContext.Default.DictionaryStringPrintingEntry)))
+            .ToList();
+
+        using var sha = SHA256.Create();
+        Append(sha, cardsBytes);
+        Append(sha, metaBytes);
+        Append(sha, blob);
+        foreach (var (_, bytes) in shardBytes) Append(sha, bytes);
+        sha.TransformFinalBlock([], 0, 0);
+        var version = Convert.ToHexString(sha.Hash!)[..12].ToLowerInvariant();
+
+        doc.Version = version;
+        meta.Version = version;
+        cardsBytes = JsonSerializer.SerializeToUtf8Bytes(doc, IndexJsonContext.Default.IndexDocument);
+        metaBytes = JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta);
+
+        var versionDir = Path.Combine(outDir, version);
+        var printingsDir = Path.Combine(versionDir, "printings");
+        Directory.CreateDirectory(printingsDir);
+        await File.WriteAllBytesAsync(Path.Combine(versionDir, "cards.json"), cardsBytes, ct);
+        await File.WriteAllBytesAsync(Path.Combine(versionDir, "meta.json"), metaBytes, ct);
+        await File.WriteAllBytesAsync(Path.Combine(versionDir, "printing-ids.bin"), blob, ct);
+        foreach (var (set, bytes) in shardBytes)
+            await File.WriteAllBytesAsync(Path.Combine(printingsDir, set + ".json"), bytes, ct);
+
+        var manifest = new IndexManifest
+        {
+            Version = version,
+            ScryfallUpdatedAt = meta.ScryfallUpdatedAt,
+            BuiltAt = meta.BuiltAt,
+            CardCount = cards.Count,
+            Cards = Describe(version + "/cards.json", cardsBytes),
+            Meta = Describe(version + "/meta.json", metaBytes),
+            PrintingIds = Describe(version + "/printing-ids.bin", blob),
+            Sets = shardBytes.Select(s => s.Key).ToArray(),
+        };
+        Directory.CreateDirectory(outDir);
+        await File.WriteAllBytesAsync(Path.Combine(outDir, "manifest.json"), JsonSerializer.SerializeToUtf8Bytes(manifest, IndexJsonContext.Default.IndexManifest), ct);
+
+        if (!keepOld)
+        {
+            foreach (var dir in Directory.GetDirectories(outDir))
+            {
+                if (string.Equals(Path.GetFileName(dir), version, StringComparison.Ordinal)) continue;
+                if (Path.GetFileName(dir).Length == 12) Directory.Delete(dir, recursive: true);
+            }
+        }
+        return new WrittenIndex(version, versionDir, manifest);
+    }
+
+    private static void Append(SHA256 sha, byte[] bytes) => sha.TransformBlock(bytes, 0, bytes.Length, null, 0);
+
+    private static IndexFileInfo Describe(string path, byte[] bytes)
+        => new() { Path = path, Bytes = bytes.Length, Sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() };
+}

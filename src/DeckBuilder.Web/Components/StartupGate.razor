@@ -1,0 +1,33 @@
+@inherits StateComponent
+
+<div class="d-flex flex-column align-center justify-center" style="min-height: 60vh; gap: 16px;">
+    <MudText Typo="Typo.h4">@T["app.title"]</MudText>
+    <MudText Typo="Typo.body1" Class="muted">@T["app.tagline"]</MudText>
+    @if (State.IndexError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Class="mt-2">@T["index.error"]</MudAlert>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => OnRetry.InvokeAsync())">@T["index.retry"]</MudButton>
+    }
+    else
+    {
+        <div style="width: min(320px, 80vw);">
+            <MudProgressLinear Color="Color.Primary" Rounded="true" Size="Size.Medium"
+                               Indeterminate="@(State.IndexStatus != "cards")"
+                               Value="@(State.IndexProgress * 100)" />
+        </div>
+        <MudText Typo="Typo.caption" Class="muted">@Status</MudText>
+    }
+</div>
+
+@code {
+    [Parameter] public EventCallback OnRetry { get; set; }
+
+    private string Status => State.IndexStatus switch
+    {
+        "manifest" => T["index.manifest"],
+        "cards" => $"{T["index.cards"]} {Math.Round(State.IndexProgress * 100)}%",
+        "meta" => T["index.meta"],
+        "build" => T["index.build"],
+        _ => T["index.loading"],
+    };
+}

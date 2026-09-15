@@ -120,6 +120,8 @@ app.MapAnalyzeEndpoints();
 // Unknown API paths are 404s; every other unknown path is a client-side route of the web app.
 app.MapFallback("/api/{**rest}", () => Results.NotFound());
 app.MapFallback("/auth/{**rest}", () => Results.NotFound());
+// Leftover Blazor paths (a stale debug proxy, an old service worker) get a 404, not the app shell.
+app.MapFallback("/_framework/{**rest}", () => Results.NotFound());
 app.MapFallbackToFile("index.html", spaFiles);
 
 app.Run();

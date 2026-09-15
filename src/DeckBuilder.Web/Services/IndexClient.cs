@@ -14,6 +14,9 @@ public sealed class IndexClient
     private readonly BrowserServices _browser;
     private readonly Dictionary<string, Dictionary<string, PrintingEntry>?> _shards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _byId = new(StringComparer.OrdinalIgnoreCase);
+    private ArenaIdMap? _arenaIds;
+    private string? _arenaIdsVersion;
+    private Task<ArenaIdMap>? _arenaIdsTask;
 
     public IndexClient(HttpClient http, AppState state, BrowserServices browser)
     {
@@ -23,6 +26,37 @@ public sealed class IndexClient
     }
 
     public IPrintingLookup Lookup => new ShardLookup(this);
+
+    /// <summary>Downloads the Arena card ids (arena-ids.bin) once, on the first Arena import; empty when the index has none.</summary>
+    public Task<ArenaIdMap> EnsureArenaIdsAsync(CancellationToken ct)
+    {
+        var version = _state.Manifest?.Version;
+        if (_arenaIds is not null && _arenaIdsVersion == version) return Task.FromResult(_arenaIds);
+        return _arenaIdsTask ??= LoadArenaIdsAsync(version, ct);
+    }
+
+    private async Task<ArenaIdMap> LoadArenaIdsAsync(string? version, CancellationToken ct)
+    {
+        try
+        {
+            var manifest = _state.Manifest;
+            var map = manifest is null || manifest.ArenaIds.Path.Length == 0
+                ? ArenaIdMap.Empty
+                : ArenaIdMap.Parse(await _http.GetByteArrayAsync("data/" + manifest.ArenaIds.Path, ct));
+            _arenaIds = map;
+            _arenaIdsVersion = version;
+            return map;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ArgumentException)
+        {
+            // Arena rows stay unmatched this time; the next import retries the download.
+            return ArenaIdMap.Empty;
+        }
+        finally
+        {
+            _arenaIdsTask = null;
+        }
+    }
 
     public async Task LoadAsync(CancellationToken ct)
     {

@@ -19,6 +19,24 @@
     }
 </div>
 
+@if (Parsed.Arena is { } arena)
+{
+    <MudAlert Severity="@(arena.Snapshot ? Severity.Info : Severity.Warning)" Dense="true" Class="mb-3">
+        @if (arena.Snapshot)
+        {
+            @T.Format("collection.arena.snapshot", arena.SnapshotCards)
+        }
+        else
+        {
+            @T.Format("collection.arena.partial", arena.Decks, arena.CardPools)
+            @if (arena.DeckNames.Count > 0)
+            {
+                <span class="muted"> (@string.Join(", ", arena.DeckNames.Take(12))@(arena.DeckNames.Count > 12 ? ", …" : ""))</span>
+            }
+        }
+    </MudAlert>
+}
+
 @if (Report.Fuzzy.Count + Report.Unmatched.Count + Report.Excluded.Count > 0)
 {
     <MudExpansionPanels Dense="true" Elevation="0" Class="mb-3">
@@ -37,7 +55,7 @@
         @if (Report.Unmatched.Count > 0)
         {
             <MudExpansionPanel Text="@($"{T["collection.unmatched"]} ({Report.Unmatched.Count})")">
-                <MudText Typo="Typo.caption" Class="muted">@T["collection.unmatched.help"]</MudText>
+                <MudText Typo="Typo.caption" Class="muted">@T[Parsed.Arena is null ? "collection.unmatched.help" : "collection.arena.unmatched.help"]</MudText>
                 <ul class="mt-1" style="padding-left: 1.2em;">
                     @foreach (var u in Report.Unmatched)
                     {

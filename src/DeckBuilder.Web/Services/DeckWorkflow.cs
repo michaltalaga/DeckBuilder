@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using DeckBuilder.Core.Arena;
 using DeckBuilder.Core.Assembly;
 using DeckBuilder.Core.Csv;
 using DeckBuilder.Core.Feasibility;
+using DeckBuilder.Core.Index;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 using DeckBuilder.Core.Workflow;
@@ -75,7 +77,10 @@ public sealed class DeckWorkflow
                 return;
             }
             await _index.PreloadShardsAsync(parsed.Rows.Where(r => r.SetCode is not null).Select(r => r.SetCode!), CancellationToken.None);
-            var collection = new CollectionMatcher(_state.Index!, _index.Lookup).Match(parsed.Rows);
+            ArenaIdMap? arenaIds = null;
+            if (parsed.Arena is not null || parsed.Rows.Any(r => r.ArenaId is not null))
+                arenaIds = await _index.EnsureArenaIdsAsync(CancellationToken.None);
+            var collection = new CollectionMatcher(_state.Index!, _index.Lookup, arenaIds).Match(parsed.Rows);
             _state.RawText = text;
             _state.Parsed = parsed;
             _state.Collection = collection;
@@ -92,6 +97,9 @@ public sealed class DeckWorkflow
         }
         if (_state.HasCollection) _ = AnalyzeAsync();
     }
+
+    /// <summary>Imports cards read from Arena logs; only the compact JSON form is kept on the device, never the log.</summary>
+    public Task ImportArenaAsync(ArenaCollection arena) => ImportAsync(arena.ToJson(), ArenaCollection.ProviderId);
 
     public async Task ClearCollectionAsync()
     {

@@ -71,6 +71,8 @@ public sealed class ScryfallCard
     public string[]? Games { get; set; }
     public bool? HighresImage { get; set; }
     public string? BorderColor { get; set; }
+    /// <summary>MTG Arena card id (grpId) of this printing, when it exists on Arena.</summary>
+    public int? ArenaId { get; set; }
 }
 
 public sealed class ScryfallTagHeader

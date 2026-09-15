@@ -20,7 +20,7 @@ builder.Services.AddSingleton<AppState>();
 builder.Services.AddSingleton<UiText>();
 builder.Services.AddScoped<BrowserServices>();
 builder.Services.AddScoped<IAppStorage, JsAppStorage>();
-builder.Services.AddScoped<IndexClient>();
+builder.Services.AddScoped<ApiClient>();
 builder.Services.AddScoped<DeckWorkflow>();
 builder.Services.AddScoped<AuthService>();
 

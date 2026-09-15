@@ -108,7 +108,7 @@ public static class IndexWriter
 
     public sealed record WrittenIndex(string Version, string VersionDir, IndexManifest Manifest);
 
-    /// <summary>Writes cards.json, meta.json, printing-ids.bin and shards under a content-hashed version folder, then manifest.json.</summary>
+    /// <summary>Writes cards.bin.gz, meta.json, printing-ids.bin and shards under a content-hashed version folder, then manifest.json.</summary>
     public static async Task<WrittenIndex> WriteAsync(string outDir, IReadOnlyList<ProcessedCard> cards, IReadOnlyList<PrintingRecord> printings, IndexMeta meta, bool keepOld, CancellationToken ct)
     {
         var doc = ToDocument(cards);
@@ -119,7 +119,7 @@ public static class IndexWriter
         meta.Version = "";
         meta.CardCount = cards.Count;
         meta.PrintingCount = printings.Count;
-        var cardsBytes = JsonSerializer.SerializeToUtf8Bytes(doc, IndexJsonContext.Default.IndexDocument);
+        var cardsBytes = IndexBinary.Write(doc);
         var metaBytes = JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta);
         var shardBytes = shards.OrderBy(s => s.Key, StringComparer.Ordinal)
             .Select(s => (s.Key, Bytes: JsonSerializer.SerializeToUtf8Bytes(s.Value, IndexJsonContext.Default.DictionaryStringPrintingEntry)))
@@ -135,13 +135,13 @@ public static class IndexWriter
 
         doc.Version = version;
         meta.Version = version;
-        cardsBytes = JsonSerializer.SerializeToUtf8Bytes(doc, IndexJsonContext.Default.IndexDocument);
+        cardsBytes = IndexBinary.WriteGzip(doc);
         metaBytes = JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta);
 
         var versionDir = Path.Combine(outDir, version);
         var printingsDir = Path.Combine(versionDir, "printings");
         Directory.CreateDirectory(printingsDir);
-        await File.WriteAllBytesAsync(Path.Combine(versionDir, "cards.json"), cardsBytes, ct);
+        await File.WriteAllBytesAsync(Path.Combine(versionDir, "cards.bin.gz"), cardsBytes, ct);
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "meta.json"), metaBytes, ct);
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "printing-ids.bin"), blob, ct);
         foreach (var (set, bytes) in shardBytes)
@@ -153,7 +153,7 @@ public static class IndexWriter
             ScryfallUpdatedAt = meta.ScryfallUpdatedAt,
             BuiltAt = meta.BuiltAt,
             CardCount = cards.Count,
-            Cards = Describe(version + "/cards.json", cardsBytes),
+            Cards = Describe(version + "/cards.bin.gz", cardsBytes),
             Meta = Describe(version + "/meta.json", metaBytes),
             PrintingIds = Describe(version + "/printing-ids.bin", blob),
             Sets = shardBytes.Select(s => s.Key).ToArray(),

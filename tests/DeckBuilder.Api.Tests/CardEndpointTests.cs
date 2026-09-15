@@ -1,0 +1,190 @@
+using System.Net;
+using System.Net.Http.Json;
+using DeckBuilder.Contracts;
+using DeckBuilder.Core.Index;
+using DeckBuilder.Core.Matching;
+using DeckBuilder.DataBuild.Build;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace DeckBuilder.Api.Tests;
+
+/// <summary>Builds a small index from the DataBuild fixtures once and serves it through the API.</summary>
+public sealed class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "deckbuilder-api-index-" + Guid.NewGuid().ToString("N"));
+
+    public string IndexDir => Path.Combine(_root, "index");
+
+    public async Task InitializeAsync()
+    {
+        var fixtures = FindFixtures();
+        await new IndexBuilder(new BuildOptions
+        {
+            OutDir = IndexDir,
+            CacheDir = Path.Combine(_root, "cache"),
+            ConfigDir = FindConfig(),
+            LocalBulkFiles = new Dictionary<string, string>
+            {
+                ["default_cards"] = Path.Combine(fixtures, "mini-default-cards.jsonl"),
+                ["oracle_tags"] = Path.Combine(fixtures, "mini-oracle-tags.jsonl"),
+            },
+            ScryfallUpdatedAt = "2026-09-15T00:00:00Z",
+        }, TextWriter.Null).RunAsync(CancellationToken.None);
+    }
+
+    Task IAsyncLifetime.DisposeAsync()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
+        return Task.CompletedTask;
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Development");
+        builder.UseSetting("ConnectionStrings:Default", $"Data Source={Path.Combine(_root, "app.db")}");
+        builder.UseSetting("Index:Path", IndexDir);
+        builder.UseSetting("Authentication:Google:ClientId", "");
+        builder.UseSetting("Authentication:Google:ClientSecret", "");
+    }
+
+    private static string FindConfig() => FindUp("config", "tags.yaml");
+
+    private static string FindFixtures()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "tests", "DeckBuilder.DataBuild.Tests", "Fixtures");
+            if (File.Exists(Path.Combine(candidate, "mini-default-cards.jsonl"))) return candidate;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("fixtures not found above " + AppContext.BaseDirectory);
+    }
+
+    private static string FindUp(string folder, string marker)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, folder);
+            if (File.Exists(Path.Combine(candidate, marker))) return candidate;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException($"{folder} not found above {AppContext.BaseDirectory}");
+    }
+}
+
+public class CardEndpointTests : IClassFixture<IndexedApiFactory>
+{
+    private readonly IndexedApiFactory _factory;
+
+    public CardEndpointTests(IndexedApiFactory factory)
+    {
+        _factory = factory;
+    }
+
+    [Fact]
+    public async Task StatusReportsTheLoadedIndex()
+    {
+        using var client = _factory.CreateClient();
+        var status = await client.GetFromJsonAsync("/api/status", ContractsJsonContext.Default.StatusDto);
+        Assert.NotNull(status);
+        Assert.True(status.IndexReady, status.IndexError);
+        Assert.Equal(12, status.CardCount);
+        Assert.NotEmpty(status.IndexVersion);
+    }
+
+    [Fact]
+    public async Task MetaCarriesTheRules()
+    {
+        using var client = _factory.CreateClient();
+        using var response = await client.GetAsync("/api/meta");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("max-age", response.Headers.CacheControl?.ToString());
+        var meta = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.IndexMeta);
+        Assert.NotNull(meta);
+        Assert.Equal(6, meta.Archetypes.Length);
+        Assert.True(meta.Tags.Length >= 25);
+    }
+
+    [Fact]
+    public async Task ResolveReturnsOnlyTheOwnedCardsPlusBasics()
+    {
+        using var client = _factory.CreateClient();
+        var request = new ResolveRequest(
+        [
+            new ResolveRow(2, "Lightning Bolt", 4, null, null, null, 0),
+            new ResolveRow(3, "lightning bolt", 1, "m10", "146", null, 2),
+            new ResolveRow(4, "Fire", 2, null, null, null, 0),
+            new ResolveRow(5, "Doom Blad", 1, null, null, null, 0),
+            new ResolveRow(6, "Totally Unknown Card", 1, null, null, null, 0),
+            new ResolveRow(7, "Goblin", 3, "tm20", "8", null, 0),
+        ]);
+        using var message = new HttpRequestMessage(HttpMethod.Post, "/api/cards/resolve")
+        {
+            Content = JsonContent.Create(request, ContractsJsonContext.Default.ResolveRequest),
+        };
+        message.Headers.Add("X-Requested-With", "XMLHttpRequest");
+        using var response = await client.SendAsync(message);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var resolved = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ResolveResponse);
+        Assert.NotNull(resolved);
+
+        // Plains (the only basic in the fixture) + Lightning Bolt + Fire // Ice + Doom Blade.
+        Assert.Equal(4, resolved.Cards.Count);
+        Assert.Equal(4, resolved.PrintingIds.Length);
+        var index = CardIndex.Build(resolved.Cards, (await client.GetFromJsonAsync("/api/meta", ContractsJsonContext.Default.IndexMeta))!);
+        index.SetPrintingIds(resolved.PrintingIds);
+        Assert.Single(index.Basics);
+
+        var matched = resolved.Matched;
+        Assert.Equal(4, matched.Count);
+        var boltByName = matched.Single(m => m.Line == 2);
+        var boltByPrinting = matched.Single(m => m.Line == 3);
+        Assert.Equal(boltByName.CardId, boltByPrinting.CardId);
+        Assert.Equal((int)MatchMethod.ExactName, boltByName.Method);
+        Assert.Equal((int)MatchMethod.Printing, boltByPrinting.Method);
+        Assert.Equal("aaaaaaaa-0000-0000-0000-000000000001", boltByPrinting.PrintingId);
+        Assert.Equal("Lightning Bolt", index.Cards[boltByName.CardId].Name);
+        Assert.Equal("aaaaaaaa-0000-0000-0000-000000000002", index.Cards[boltByName.CardId].CanonicalPrintingId);
+        Assert.Equal("Fire // Ice", index.Cards[matched.Single(m => m.Line == 4).CardId].Name);
+
+        var fuzzy = Assert.Single(resolved.Fuzzy);
+        Assert.Equal("Doom Blade", index.Cards[fuzzy.CardId].Name);
+        var unmatched = Assert.Single(resolved.Unmatched);
+        Assert.Equal("Totally Unknown Card", unmatched.Name);
+        var excluded = Assert.Single(resolved.Excluded);
+        Assert.Equal("token", excluded.Reason);
+
+        var collection = Collection.FromMatches(index,
+            matched.Select(m => (m.CardId, new OwnedPrinting(m.Line, m.PrintingId, m.Set, m.Number, (Core.Csv.Finish)m.Finish, m.Quantity, (MatchMethod)m.Method))),
+            new MatchReport { TotalRows = request.Rows.Count });
+        Assert.Equal(3, collection.Cards.Count);
+        Assert.Equal(5, collection.Cards.Single(c => c.Card.Name == "Lightning Bolt").Quantity);
+    }
+
+    [Fact]
+    public async Task ResolveRequiresTheXhrHeader()
+    {
+        using var client = _factory.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/cards/resolve", new ResolveRequest([]), ContractsJsonContext.Default.ResolveRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+}
+
+public class NoIndexTests
+{
+    [Fact]
+    public async Task StatusExplainsAMissingIndex()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var status = await client.GetFromJsonAsync("/api/status", ContractsJsonContext.Default.StatusDto);
+        Assert.NotNull(status);
+        // The plain factory does not configure Index:Path; whether an index is found depends on the dev folders next to the repo.
+        if (!status.IndexReady) Assert.Contains("data build", status.IndexError);
+        using var meta = await client.GetAsync("/api/meta");
+        Assert.True(meta.StatusCode is HttpStatusCode.OK or HttpStatusCode.ServiceUnavailable);
+    }
+}

@@ -1,4 +1,5 @@
 using DeckBuilder.Core.Csv;
+using DeckBuilder.Core.Index;
 using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Core.Matching;
@@ -26,7 +27,7 @@ public sealed class OwnedCard
     public int Quantity { get; private set; }
     public List<OwnedPrinting> Printings { get; } = new();
 
-    internal void Add(OwnedPrinting printing)
+    public void Add(OwnedPrinting printing)
     {
         Printings.Add(printing);
         Quantity += printing.Quantity;
@@ -70,4 +71,22 @@ public sealed class Collection
     public MatchReport Report { get; }
 
     public int TotalCopies => Cards.Sum(c => c.Quantity);
+
+    /// <summary>Rebuilds a collection from already-matched printings (e.g. resolved by a server) against a card index.</summary>
+    public static Collection FromMatches(CardIndex index, IEnumerable<(int CardId, OwnedPrinting Printing)> matches, MatchReport report)
+    {
+        var owned = new Dictionary<int, OwnedCard>();
+        foreach (var (cardId, printing) in matches)
+        {
+            if (cardId < 0 || cardId >= index.Cards.Length) continue;
+            if (!owned.TryGetValue(cardId, out var entry)) owned[cardId] = entry = new OwnedCard(index.Cards[cardId]);
+            entry.Add(printing);
+            report.MatchedRows++;
+            report.MatchedCopies += printing.Quantity;
+            report.ByMethod[printing.Method] = report.ByMethod.GetValueOrDefault(printing.Method) + 1;
+        }
+        var cards = owned.Values.OrderBy(c => c.Card.Id).ToArray();
+        report.MatchedCards = cards.Length;
+        return new Collection(cards, report);
+    }
 }

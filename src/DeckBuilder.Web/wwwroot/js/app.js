@@ -79,3 +79,33 @@ export function pruneDataCache(keepVersion) {
         }
     } catch (e) { /* ignore */ }
 }
+
+// Sign-in in a popup so the app keeps running; resolves 'ok', 'closed' or 'blocked'.
+export function openLoginPopup(url) {
+    return new Promise(resolve => {
+        const w = 520, h = 680;
+        const left = Math.max(0, window.screenX + (window.outerWidth - w) / 2);
+        const top = Math.max(0, window.screenY + (window.outerHeight - h) / 2);
+        let popup = null;
+        try {
+            popup = window.open(url, 'deckbuilder-login', `popup=yes,width=${w},height=${h},left=${left},top=${top}`);
+        } catch (e) { popup = null; }
+        if (!popup) { resolve('blocked'); return; }
+        let done = false;
+        const finish = result => {
+            if (done) return;
+            done = true;
+            window.removeEventListener('message', onMessage);
+            clearInterval(timer);
+            resolve(result);
+        };
+        const onMessage = e => {
+            if (e.origin === window.location.origin && e.data && e.data.type === 'deckbuilder-auth') {
+                try { popup.close(); } catch (err) { /* ignore */ }
+                finish('ok');
+            }
+        };
+        window.addEventListener('message', onMessage);
+        const timer = setInterval(() => { if (popup.closed) finish('closed'); }, 400);
+    });
+}

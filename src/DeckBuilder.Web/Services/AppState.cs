@@ -1,3 +1,4 @@
+using DeckBuilder.Contracts;
 using DeckBuilder.Core.Assembly;
 using DeckBuilder.Core.Csv;
 using DeckBuilder.Core.Feasibility;
@@ -19,22 +20,22 @@ public sealed class AppState
 {
     public event Action? Changed;
 
-    // Index
-    public CardIndex? Index { get; set; }
-    public IndexManifest? Manifest { get; set; }
-    public bool IndexReady => Index is not null;
-    public string? IndexError { get; set; }
-    public string IndexStatus { get; set; } = "";
-    public double IndexProgress { get; set; }
-    public bool PrintingIdsLoaded { get; set; }
+    // API and rules
+    public StatusDto? Status { get; set; }
+    /// <summary>True once the API answered and the rules are loaded; the app is usable.</summary>
+    public bool Ready { get; set; }
+    /// <summary>"unreachable", "index" or a message from the API; null when fine.</summary>
+    public string? StartupError { get; set; }
     public bool Offline { get; set; }
 
-    // Collection
+    // Collection: the index holds only the owned cards (plus basics) returned by the API.
+    public CardIndex? Index { get; set; }
     public string? RawText { get; set; }
     public ParsedCollection? Parsed { get; set; }
     public Collection? Collection { get; set; }
     public bool Importing { get; set; }
     public string? ImportError { get; set; }
+    public string? ImportErrorDetail { get; set; }
 
     // Analysis
     public IReadOnlyList<FeasibilityResult>? Ranked { get; set; }
@@ -44,7 +45,7 @@ public sealed class AppState
     public double AnalysisProgress { get; set; }
     public string? AnalysisError { get; set; }
 
-    // Account (only when the site is served by DeckBuilder.Api)
+    // Account
     public bool AuthAvailable { get; set; }
     public IReadOnlyList<string> AuthProviders { get; set; } = [];
     public UserInfo? User { get; set; }
@@ -54,7 +55,7 @@ public sealed class AppState
     public Format? Format { get; set; }
     public ThemeMode Theme { get; set; } = ThemeMode.System;
 
-    public bool HasCollection => Collection is not null && Collection.Cards.Count > 0;
+    public bool HasCollection => Collection is not null && Collection.Cards.Count > 0 && Index is not null;
 
     public void Notify() => Changed?.Invoke();
 

@@ -2,13 +2,13 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "web",
+      "name": "api",
       "runtimeExecutable": "dotnet",
-      "runtimeArgs": ["run", "--project", "src/DeckBuilder.Web", "--no-launch-profile", "--", "--urls", "http://localhost:5210"],
-      "port": 5210
+      "runtimeArgs": ["run", "-c", "Release", "--project", "src/DeckBuilder.Api", "--no-launch-profile", "--", "--urls", "http://localhost:5301", "--environment", "Development"],
+      "port": 5301
     },
     {
-      "name": "api",
+      "name": "api-debug",
       "runtimeExecutable": "dotnet",
       "runtimeArgs": ["run", "--project", "src/DeckBuilder.Api", "--no-launch-profile", "--", "--urls", "http://localhost:5300", "--environment", "Development"],
       "port": 5300
@@ -16,7 +16,7 @@
     {
       "name": "api-fake-google",
       "runtimeExecutable": "dotnet",
-      "runtimeArgs": ["run", "--project", "src/DeckBuilder.Api", "--no-launch-profile", "--", "--urls", "http://localhost:5301", "--environment", "Development", "--Authentication:Google:ClientId=fake-client-id.apps.googleusercontent.com", "--Authentication:Google:ClientSecret=fake-secret"],
+      "runtimeArgs": ["run", "-c", "Release", "--project", "src/DeckBuilder.Api", "--no-launch-profile", "--", "--urls", "http://localhost:5301", "--environment", "Development", "--Authentication:Google:ClientId=fake-client-id.apps.googleusercontent.com", "--Authentication:Google:ClientSecret=fake-secret"],
       "port": 5301
     }
   ]

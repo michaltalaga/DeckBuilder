@@ -2,7 +2,6 @@
 @implements IDisposable
 @inject AppState State
 @inject UiText T
-@inject IndexClient IndexClient
 @inject AuthService Auth
 @inject DeckWorkflow Workflow
 @inject BrowserServices Browser
@@ -29,9 +28,9 @@
 
     <MudMainContent Class="db-main">
         <MudContainer MaxWidth="MaxWidth.Medium" Class="db-container">
-            @if (!State.IndexReady)
+            @if (!State.Ready)
             {
-                <StartupGate OnRetry="LoadIndexAsync" />
+                <StartupGate OnRetry="StartAsync" />
             }
             else
             {
@@ -88,8 +87,15 @@
         var stored = await Browser.GetThemeAsync();
         State.Theme = stored switch { "dark" => ThemeMode.Dark, "light" => ThemeMode.Light, _ => ThemeMode.System };
         State.Offline = !await Browser.IsOnlineAsync();
-        _ = Auth.RefreshAsync();
-        await LoadIndexAsync();
+        await StartAsync();
+    }
+
+    private async Task StartAsync()
+    {
+        Console.WriteLine($"[boot] .NET running {await Browser.NowAsync():F0} ms after navigation start");
+        await Workflow.StartAsync();
+        Console.WriteLine($"[boot] app ready {await Browser.NowAsync():F0} ms after navigation start");
+        if (State.AuthAvailable) _ = Auth.RefreshAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -105,12 +111,6 @@
             _appliedTheme = State.Theme;
             ApplyTheme();
         }
-    }
-
-    private async Task LoadIndexAsync()
-    {
-        await IndexClient.LoadAsync(CancellationToken.None);
-        if (State.IndexReady) await Workflow.RestoreAsync();
     }
 
     private void ApplyTheme()

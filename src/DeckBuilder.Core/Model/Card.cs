@@ -13,20 +13,21 @@ public readonly record struct TagHit(int TagId, int RuleId, TagSource Sources);
 
 public sealed class CardFace
 {
+    private ManaCost? _cost;
+    private CardType? _types;
+
     public CardFace(string name, string manaCost, string typeLine)
     {
         Name = name;
         ManaCostText = manaCost;
         TypeLine = typeLine;
-        Cost = ManaCost.Parse(manaCost);
-        Types = TypeLineParser.ParseTypes(typeLine);
     }
 
     public string Name { get; }
     public string ManaCostText { get; }
     public string TypeLine { get; }
-    public ManaCost Cost { get; }
-    public CardType Types { get; }
+    public ManaCost Cost => _cost ??= ManaCost.Parse(ManaCostText);
+    public CardType Types => _types ??= TypeLineParser.ParseTypes(TypeLine);
 }
 
 /// <summary>Absolute roles derived from tags and stats; independent of any archetype.</summary>
@@ -46,11 +47,13 @@ public enum Role
 public sealed class Card
 {
     private string[]? _subtypes;
+    private ManaCost? _cost;
 
     public required int Id { get; init; }
     public required string Name { get; init; }
     public required string ManaCostText { get; init; }
-    public required ManaCost Cost { get; init; }
+    /// <summary>Parsed on first use: only the owned cards ever need it.</summary>
+    public ManaCost Cost => _cost ??= ManaCost.Parse(ManaCostText);
     public required int Cmc { get; init; }
     /// <summary>Mana value used for curve and cost-capped selectors: cheapest half of a split card, creature half of an adventure, front face otherwise.</summary>
     public required int EffectiveMv { get; init; }

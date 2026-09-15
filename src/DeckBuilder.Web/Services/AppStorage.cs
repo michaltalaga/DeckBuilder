@@ -145,6 +145,33 @@ public sealed class BrowserServices : IAsyncDisposable
         }
     }
 
+    /// <summary>Milliseconds since navigation start (diagnostics).</summary>
+    public async Task<double> NowAsync()
+    {
+        try
+        {
+            return await _js.InvokeAsync<double>("eval", "performance.now()");
+        }
+        catch (JSException)
+        {
+            return -1;
+        }
+    }
+
+    /// <summary>Opens the sign-in flow in a popup; returns "ok", "closed" or "blocked".</summary>
+    public async Task<string> OpenLoginPopupAsync(string url)
+    {
+        try
+        {
+            var module = await ModuleAsync();
+            return await module.InvokeAsync<string>("openLoginPopup", url);
+        }
+        catch (JSException)
+        {
+            return "blocked";
+        }
+    }
+
     public async Task PruneDataCacheAsync(string keepVersion)
     {
         try

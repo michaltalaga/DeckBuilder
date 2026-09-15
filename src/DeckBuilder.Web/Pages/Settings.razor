@@ -48,11 +48,11 @@
 
 <MudPaper Class="pa-3 mb-3" Elevation="1">
     <MudText Typo="Typo.subtitle2" Class="mb-1">@T["settings.data"]</MudText>
-    @if (State.Manifest is { } m)
+    @if (State.Status is { } s)
     {
-        <MudText Typo="Typo.body2">@T["settings.data.version"]: <span class="mono">@m.Version</span></MudText>
-        <MudText Typo="Typo.body2">@T["settings.data.updated"]: @m.ScryfallUpdatedAt</MudText>
-        <MudText Typo="Typo.body2">@m.CardCount @T["settings.data.cards"]</MudText>
+        <MudText Typo="Typo.body2">@T["settings.data.version"]: <span class="mono">@s.IndexVersion</span></MudText>
+        <MudText Typo="Typo.body2">@T["settings.data.updated"]: @s.ScryfallUpdatedAt</MudText>
+        <MudText Typo="Typo.body2">@s.CardCount @T["settings.data.cards"]</MudText>
     }
     <MudButton Variant="Variant.Outlined" Class="mt-2" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => Nav.NavigateTo(Nav.Uri, forceLoad: true))">@T["settings.data.reload"]</MudButton>
 </MudPaper>
@@ -79,7 +79,7 @@
         _ => f.ToString(),
     };
 
-    private void SignIn() => Nav.NavigateTo(AuthService.LoginUrl("google", "/settings"), forceLoad: true);
+    private Task SignIn() => Auth.SignInAsync("google", "/settings", url => Nav.NavigateTo(url, forceLoad: true));
 
     private Task OnLanguageAsync(string value) => Workflow.SetLanguageAsync(value == "pl" ? Language.Pl : Language.En);
 

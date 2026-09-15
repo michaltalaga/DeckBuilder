@@ -1,14 +1,10 @@
 using System.Security.Claims;
+using DeckBuilder.Contracts;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.Google;
 
 namespace DeckBuilder.Api.Auth;
-
-/// <summary>What the client learns about the signed-in user.</summary>
-public sealed record UserInfo(string Id, string Name, string? Email, string? AvatarUrl, string Provider);
-
-public sealed record ProvidersResponse(IReadOnlyList<string> Providers);
 
 public static class AuthEndpoints
 {
@@ -28,6 +24,9 @@ public static class AuthEndpoints
             };
             return scheme is null ? Results.NotFound() : Results.Challenge(new AuthenticationProperties { RedirectUri = target }, [scheme]);
         });
+
+        // Landing page of the popup sign-in: tell the opener and close.
+        app.MapGet("/auth/popup-done", () => Results.Content(PopupDoneHtml, "text/html; charset=utf-8"));
 
         app.MapPost("/auth/logout", async (HttpContext context) =>
         {
@@ -49,6 +48,22 @@ public static class AuthEndpoints
 
         return app;
     }
+
+    private const string PopupDoneHtml = """
+        <!doctype html>
+        <html><head><meta charset="utf-8"><title>Signed in</title></head>
+        <body style="font-family:system-ui;text-align:center;padding:2rem">
+        <p>Signed in. You can close this window.</p>
+        <script>
+          if (window.opener && !window.opener.closed) {
+            window.opener.postMessage({ type: 'deckbuilder-auth' }, window.location.origin);
+            window.close();
+          } else {
+            window.location.replace('/');
+          }
+        </script>
+        </body></html>
+        """;
 
     /// <summary>Only same-site paths may be used as post-login redirects.</summary>
     public static bool IsLocalUrl(string? url)

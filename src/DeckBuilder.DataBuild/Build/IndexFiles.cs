@@ -14,15 +14,22 @@ public static class IndexFiles
                ?? throw new InvalidDataException("manifest.json is empty.");
     }
 
-    public static async Task<CardIndex> LoadAsync(string dataDir, CancellationToken ct = default)
+    /// <summary>Reads the raw index files of a data folder.</summary>
+    public static async Task<(IndexManifest Manifest, IndexDocument Document, IndexMeta Meta)> ReadAsync(string dataDir, CancellationToken ct = default)
     {
         var manifest = await ReadManifestAsync(dataDir, ct);
         IndexDocument doc;
         IndexMeta meta;
         await using (var stream = File.OpenRead(Path.Combine(dataDir, manifest.Cards.Path)))
-            doc = await JsonSerializer.DeserializeAsync(stream, IndexJsonContext.Default.IndexDocument, ct) ?? throw new InvalidDataException("cards.json is empty.");
+            doc = IndexBinary.ReadGzip(stream);
         await using (var stream = File.OpenRead(Path.Combine(dataDir, manifest.Meta.Path)))
             meta = await JsonSerializer.DeserializeAsync(stream, IndexJsonContext.Default.IndexMeta, ct) ?? throw new InvalidDataException("meta.json is empty.");
+        return (manifest, doc, meta);
+    }
+
+    public static async Task<CardIndex> LoadAsync(string dataDir, CancellationToken ct = default)
+    {
+        var (manifest, doc, meta) = await ReadAsync(dataDir, ct);
         var index = CardIndex.Build(doc, meta);
         var idsPath = Path.Combine(dataDir, manifest.PrintingIds.Path);
         if (File.Exists(idsPath)) index.SetPrintingIds(await File.ReadAllBytesAsync(idsPath, ct));
@@ -57,7 +64,10 @@ public sealed class FilePrintingLookup : IPrintingLookup
         return true;
     }
 
-    public bool TryResolveId(string scryfallId, out int cardId) => _byId.TryGetValue(scryfallId, out cardId);
+    public bool TryResolveId(string scryfallId, out int cardId)
+    {
+        lock (_loaded) return _byId.TryGetValue(scryfallId, out cardId);
+    }
 
     /// <summary>Preloads the shards of the given sets so Scryfall ids can be resolved.</summary>
     public void Preload(IEnumerable<string> setCodes)
@@ -67,16 +77,19 @@ public sealed class FilePrintingLookup : IPrintingLookup
 
     private Dictionary<string, PrintingEntry>? Load(string set)
     {
-        if (_loaded.TryGetValue(set, out var cached)) return cached;
-        Dictionary<string, PrintingEntry>? shard = null;
-        var path = Path.Combine(_versionDir, "printings", set + ".json");
-        if (_sets.Contains(set) && File.Exists(path))
+        lock (_loaded)
         {
-            shard = JsonSerializer.Deserialize(File.ReadAllBytes(path), IndexJsonContext.Default.DictionaryStringPrintingEntry);
-            if (shard is not null)
-                foreach (var entry in shard.Values) _byId.TryAdd(entry.P, entry.C);
+            if (_loaded.TryGetValue(set, out var cached)) return cached;
+            Dictionary<string, PrintingEntry>? shard = null;
+            var path = Path.Combine(_versionDir, "printings", set + ".json");
+            if (_sets.Contains(set) && File.Exists(path))
+            {
+                shard = JsonSerializer.Deserialize(File.ReadAllBytes(path), IndexJsonContext.Default.DictionaryStringPrintingEntry);
+                if (shard is not null)
+                    foreach (var entry in shard.Values) _byId.TryAdd(entry.P, entry.C);
+            }
+            _loaded[set] = shard;
+            return shard;
         }
-        _loaded[set] = shard;
-        return shard;
     }
 }

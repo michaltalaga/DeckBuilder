@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DeckBuilder.Web\DeckBuilder.Web.csproj" />
+    <ProjectReference Include="..\DeckBuilder.Contracts\DeckBuilder.Contracts.csproj" />
+    <ProjectReference Include="..\DeckBuilder.DataBuild\DeckBuilder.DataBuild.csproj" />
   </ItemGroup>
 
   <ItemGroup>

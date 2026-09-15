@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DeckBuilder.Api\DeckBuilder.Api.csproj" />
+    <ProjectReference Include="..\..\src\DeckBuilder.DataBuild\DeckBuilder.DataBuild.csproj" />
   </ItemGroup>
 
   <ItemGroup>

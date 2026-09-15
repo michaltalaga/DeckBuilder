@@ -28,7 +28,13 @@
 
 @if (State.ImportError is not null)
 {
-    <MudAlert Severity="Severity.Warning" Class="mb-3">@T["collection.error." + State.ImportError]</MudAlert>
+    <MudAlert Severity="Severity.Warning" Class="mb-3">
+        @T["collection.error." + State.ImportError]
+        @if (State.ImportErrorDetail is not null)
+        {
+            <span class="muted"> (@State.ImportErrorDetail)</span>
+        }
+    </MudAlert>
 }
 
 @if (State.Collection is not null && State.Parsed is not null)

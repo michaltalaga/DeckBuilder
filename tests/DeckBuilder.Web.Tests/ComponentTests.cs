@@ -81,14 +81,18 @@ public class ComponentTests : BunitContext, IAsyncLifetime
     public void StartupGateShowsProgressAndErrors()
     {
         var state = Services.GetRequiredService<AppState>();
-        state.IndexStatus = "cards";
-        state.IndexProgress = 0.42;
         var cut = Render<StartupGate>();
-        Assert.Contains("42%", cut.Markup);
+        Assert.Contains("Connecting", cut.Markup);
+        Assert.DoesNotContain("Retry", cut.Markup);
 
-        state.IndexError = "boom";
+        state.StartupError = "unreachable";
         state.Notify();
         cut.WaitForAssertion(() => Assert.Contains("Retry", cut.Markup));
+        Assert.Contains("could not be reached", cut.Markup);
+
+        state.StartupError = "index";
+        state.Notify();
+        cut.WaitForAssertion(() => Assert.Contains("no card index", cut.Markup));
     }
 
     [Fact]
@@ -109,11 +113,10 @@ public class ComponentTests : BunitContext, IAsyncLifetime
     public void PolishStringsSwitchWithoutReload()
     {
         var state = Services.GetRequiredService<AppState>();
-        state.IndexStatus = "manifest";
         var cut = Render<StartupGate>();
-        Assert.Contains("Checking for the latest card data", cut.Markup);
+        Assert.Contains("Connecting", cut.Markup);
         state.Language = Language.Pl;
         state.Notify();
-        cut.WaitForAssertion(() => Assert.Contains("Sprawdzanie najnowszych danych", cut.Markup));
+        cut.WaitForAssertion(() => Assert.Contains("Łączenie", cut.Markup));
     }
 }

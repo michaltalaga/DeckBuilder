@@ -58,6 +58,12 @@ public sealed class CardIndex
     public IReadOnlyList<Card> FindByFaceName(string normalizedName)
         => _byFaceName.TryGetValue(normalizedName, out var ids) ? ids.Select(i => Cards[i]).ToArray() : [];
 
+    /// <summary>Attaches canonical printing ids given as GUID strings, in card order.</summary>
+    public void SetPrintingIds(IReadOnlyList<string> ids)
+    {
+        for (var i = 0; i < Cards.Length && i < ids.Count; i++) Cards[i].CanonicalPrintingId = ids[i] ?? "";
+    }
+
     /// <summary>Attaches canonical printing ids (16 bytes per card, in card order).</summary>
     public void SetPrintingIds(ReadOnlySpan<byte> bytes)
     {
@@ -100,7 +106,6 @@ public sealed class CardIndex
                 Id = i,
                 Name = doc.Name[i],
                 ManaCostText = doc.ManaCost[i],
-                Cost = ManaCost.Parse(doc.ManaCost[i]),
                 Cmc = doc.Cmc[i],
                 EffectiveMv = doc.Mv[i],
                 Types = (CardType)doc.Types[i],

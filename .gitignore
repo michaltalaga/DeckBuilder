@@ -13,7 +13,7 @@ TestResults/
 .claude/settings.local.json
 
 # Generated card index (built by `deckbuilder data build`, deployed by CI)
-src/DeckBuilder.Web/wwwroot/data/
+src/DeckBuilder.Api/App_Data/
 
 # Local Scryfall bulk cache
 .cache/
@@ -27,3 +27,6 @@ App_Data/
 # Machine-local API settings (Google client id/secret)
 src/DeckBuilder.Api/appsettings.Local.json
 src/DeckBuilder.Api/appsettings.Development.json
+
+# Claude Code worktrees of other sessions
+.claude/worktrees/

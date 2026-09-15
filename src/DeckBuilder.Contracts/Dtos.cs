@@ -1,0 +1,54 @@
+using System.Text.Json.Serialization;
+using DeckBuilder.Core.Index;
+
+namespace DeckBuilder.Contracts;
+
+// The API is a lookup service: the browser parses the collection, sends the rows, and receives
+// only the matching cards (a small slice of the card index) plus the rules. The deck engine runs in the browser.
+
+public sealed record StatusDto(
+    bool IndexReady,
+    string? IndexError,
+    string IndexVersion,
+    string ScryfallUpdatedAt,
+    int CardCount,
+    IReadOnlyList<string> Providers);
+
+public sealed record UserInfo(string Id, string Name, string? Email, string? AvatarUrl, string Provider);
+
+public sealed record ProvidersResponse(IReadOnlyList<string> Providers);
+
+/// <summary>One parsed line of a collection export.</summary>
+public sealed record ResolveRow(int Line, string Name, int Quantity, string? Set, string? Number, string? ScryfallId, int Finish);
+
+public sealed record ResolveRequest(IReadOnlyList<ResolveRow> Rows);
+
+/// <summary>A matched export line, pointing at a card of the returned slice (local id).</summary>
+public sealed record MatchedRow(int Line, int CardId, int Quantity, int Method, string? PrintingId, string? Set, string? Number, int Finish);
+
+public sealed record FuzzyRow(int Line, string RawName, int CardId, int Distance);
+
+public sealed record UnmatchedRow(int Line, string Name, int Quantity, string? Suggestion, int Distance);
+
+public sealed record ExcludedRow(int Line, string Name, int Quantity, string Reason);
+
+/// <summary>Cards of the collection as a self-contained index slice (local ids 0..n-1, basics always included).</summary>
+public sealed record ResolveResponse(
+    string IndexVersion,
+    IndexDocument Cards,
+    string[] PrintingIds,
+    IReadOnlyList<MatchedRow> Matched,
+    IReadOnlyList<FuzzyRow> Fuzzy,
+    IReadOnlyList<UnmatchedRow> Unmatched,
+    IReadOnlyList<ExcludedRow> Excluded);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(StatusDto))]
+[JsonSerializable(typeof(UserInfo))]
+[JsonSerializable(typeof(ProvidersResponse))]
+[JsonSerializable(typeof(ResolveRequest))]
+[JsonSerializable(typeof(ResolveResponse))]
+[JsonSerializable(typeof(IndexMeta))]
+public partial class ContractsJsonContext : JsonSerializerContext
+{
+}

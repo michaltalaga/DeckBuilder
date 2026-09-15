@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/DeckBuilder.Api/DeckBuilder.Api.csproj" />
     <Project Path="src/DeckBuilder.Cli/DeckBuilder.Cli.csproj" />
+    <Project Path="src/DeckBuilder.Contracts/DeckBuilder.Contracts.csproj" />
     <Project Path="src/DeckBuilder.Core/DeckBuilder.Core.csproj" />
     <Project Path="src/DeckBuilder.DataBuild/DeckBuilder.DataBuild.csproj" />
     <Project Path="src/DeckBuilder.Web/DeckBuilder.Web.csproj" />

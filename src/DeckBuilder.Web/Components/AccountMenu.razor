@@ -38,9 +38,9 @@
 @code {
     private string Initial => string.IsNullOrEmpty(State.User?.Name) ? "?" : State.User.Name[..1].ToUpperInvariant();
 
-    private void SignIn()
+    private Task SignIn()
     {
         var returnUrl = "/" + Nav.ToBaseRelativePath(Nav.Uri);
-        Nav.NavigateTo(AuthService.LoginUrl("google", returnUrl), forceLoad: true);
+        return Auth.SignInAsync("google", returnUrl, url => Nav.NavigateTo(url, forceLoad: true));
     }
 }

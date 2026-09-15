@@ -8,7 +8,20 @@
 
 <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="@(() => Nav.NavigateTo("decks"))" Class="mb-2">@T["deck.back"]</MudButton>
 
-@if (_deck is null)
+@{
+    var current = State.HasCollection ? Workflow.GetDeck(Id) : null;
+    if (!ReferenceEquals(current, _deck))
+    {
+        _deck = current;
+        _exportText = null;
+    }
+}
+@if (_deck is null && (State.Importing || State.Analyzing || (State.RawText is null && !State.Ready)))
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mb-2" />
+    <MudText Typo="Typo.body2" Class="muted">@T["decks.analyzing"]</MudText>
+}
+else if (_deck is null)
 {
     <MudAlert Severity="Severity.Info">@T["deck.notfound"]</MudAlert>
 }
@@ -125,7 +138,7 @@ else
 
     protected override void OnParametersSet()
     {
-        _deck = State.IndexReady ? Workflow.GetDeck(Id) : null;
+        _deck = null;
         _exportText = null;
     }
 

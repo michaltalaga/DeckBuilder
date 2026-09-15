@@ -8,6 +8,11 @@
     <SpaRoot>$(MSBuildThisFileDirectory)..\DeckBuilder.Web\</SpaRoot>
     <SpaDist>$(SpaRoot)dist\</SpaDist>
     <SpaOutput>$(MSBuildThisFileDirectory)wwwroot\</SpaOutput>
+    <!--
+      wwwroot is regenerated during the build with new content-hashed names, so it must not be globbed at
+      evaluation time (stale entries make the static web assets tasks fail); IncludeSpaContent adds it afterwards.
+    -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);wwwroot\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -47,10 +52,10 @@
     <Copy SourceFiles="@(SpaDistFile)" DestinationFiles="@(SpaDistFile->'$(SpaOutput)%(RecursiveDir)%(Filename)%(Extension)')" />
   </Target>
 
-  <!-- wwwroot appears after evaluation, so the files are registered for publish here rather than by the default glob. -->
-  <Target Name="IncludeSpaInPublish" AfterTargets="BuildSpa" Condition="'$(SkipSpaBuild)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+  <!-- Registers the generated wwwroot as static web assets once it is current (also when a prebuilt dist was copied in). -->
+  <Target Name="IncludeSpaContent" AfterTargets="BuildSpa" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">
     <ItemGroup>
-      <Content Include="wwwroot\**" Exclude="@(Content)" CopyToPublishDirectory="PreserveNewest" />
+      <Content Include="wwwroot\**" />
     </ItemGroup>
   </Target>
 

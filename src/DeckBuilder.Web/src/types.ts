@@ -18,19 +18,21 @@ export interface UserInfo {
 }
 
 export interface AnalyzeRequest {
-  text: string;
+  text?: string | null;
   provider?: string | null;
   format?: string | null;
   lang?: string | null;
   eager?: number | null;
+  collectionIds?: string[] | null;
 }
 
 export interface BuildRequest {
-  text: string;
+  text?: string | null;
   provider?: string | null;
   format?: string | null;
   lang?: string | null;
   unitId: string;
+  collectionIds?: string[] | null;
 }
 
 export interface ArenaInfo {
@@ -184,4 +186,42 @@ export interface ArenaParseResponse {
   text: string;
   info: ArenaInfo;
   cards: number;
+}
+
+// Collections: piles of owned cards kept per account.
+
+export type CollectionKind = 'deck' | 'binder' | 'trade' | 'wishlist' | 'other';
+
+export const collectionKinds: CollectionKind[] = ['deck', 'binder', 'trade', 'wishlist', 'other'];
+
+export interface CollectionSummary {
+  id: string;
+  name: string;
+  kind: string;
+  cardCount: number;
+  copyCount: number;
+  updatedAt: string;
+}
+
+export interface CollectionCard {
+  id: number;
+  name: string;
+  quantity: number;
+  image?: string | null;
+}
+
+export interface CollectionDetail extends CollectionSummary {
+  cards: CollectionCard[];
+}
+
+export type ImportMode = 'replace' | 'merge';
+
+export interface ImportResult {
+  parsed: ParsedInfo;
+  report: ReportDto;
+  collection: CollectionDetail;
+}
+
+export interface CardSearchResult {
+  names: string[];
 }

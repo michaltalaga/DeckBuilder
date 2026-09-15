@@ -5,10 +5,11 @@ import { Alert, Chip } from './Ui';
 export default function MatchReportView({ report, parsed }: { report: ReportDto; parsed: ParsedInfo }) {
   const t = useT();
   const arena = parsed.arena;
+  const providerName = parsed.providerId === 'collections' ? t('collections.provider') : parsed.providerName;
   return (
     <>
       <p className="muted small">
-        {t('collection.provider')} <b>{parsed.providerName}</b> · {report.totalRows} {t('collection.rows')} · {report.matchedCards} {t('collection.cards')} ·{' '}
+        {t('collection.provider')} <b>{providerName}</b> · {report.totalRows} {t('collection.rows')} · {report.matchedCards} {t('collection.cards')} ·{' '}
         {report.matchedCopies} {t('collection.copies')}
       </p>
       <div className="wrap gap-1 mb-3">

@@ -1,13 +1,14 @@
 import { useState, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { clearCollection, importArenaFiles, importText, toast } from '../actions';
-import { Icon } from '../components/Icons';
-import MatchReportView from '../components/MatchReportView';
-import { Alert, Paper, Progress } from '../components/Ui';
 import { useT } from '../i18n';
 import { getState, hasCollection, useAppState } from '../store';
+import { Icon } from './Icons';
+import MatchReportView from './MatchReportView';
+import { Alert, Paper, Progress } from './Ui';
 
-export default function CollectionPage() {
+/** Paste or upload a list and get decks without saving anything to an account. */
+export default function QuickImport({ intro = true }: { intro?: boolean }) {
   const s = useAppState();
   const t = useT();
   const navigate = useNavigate();
@@ -47,10 +48,15 @@ export default function CollectionPage() {
   }
 
   const busy = s.analyzing;
+  const quick = s.source?.kind === 'text' && s.analysis && !s.analysis.error;
   return (
     <>
-      <h1 className="title">{t('collection.title')}</h1>
-      <p className="muted mb-3">{t('collection.intro')}</p>
+      {intro && (
+        <>
+          <h1 className="title">{t('collection.title')}</h1>
+          <p className="muted mb-3">{t('collection.intro')}</p>
+        </>
+      )}
 
       <Paper>
         <div className="wrap gap-2">
@@ -100,7 +106,7 @@ export default function CollectionPage() {
         </Alert>
       )}
 
-      {s.analysis && !s.analysis.error && (
+      {quick && s.analysis && (
         <Paper>
           <MatchReportView report={s.analysis.report} parsed={s.analysis.parsed} />
           <p className="muted small mb-3">{t('collection.basics')}</p>

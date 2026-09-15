@@ -16,11 +16,18 @@ pull from your pile.
   the collection text to the API and renders what comes back; the last result is kept on the
   device so a reload is instant and works offline.
 - **The API does the lookup and the deck building.** `DeckBuilder.Api` keeps the card index in
-  memory (loaded once at startup). `POST /api/decks/analyze` parses the collection text, matches
-  it, scores every archetype and builds the decks, returning the match report, the ranking and the
-  decks with explanations already worded in the requested language. That is about 50 ms of CPU
-  per collection. The API also hosts the web app on the same origin and handles Google sign-in
-  with a SQLite database (EF Core, code-first, migrations). Nothing about a collection is stored.
+  memory (loaded once at startup). `POST /api/decks/analyze` takes the cards (pasted text, or the
+  stored collections of a signed-in user), matches them, scores every archetype and builds the
+  decks, returning the match report, the ranking and the decks with explanations already worded in
+  the requested language. That is about 50 ms of CPU per collection. The API also hosts the web
+  app on the same origin and handles Google sign-in with a SQLite database (EF Core, code-first,
+  migrations).
+- **Collections are piles of cards.** A signed-in user keeps any number of collections (a built
+  deck, a binder, a trade box, a wishlist), imports into each one (export files, pasted lists,
+  Arena logs; replace or add), edits cards by name, and builds decks from all of them or a chosen
+  subset. A physical copy lives in exactly one collection, so a card in two collections counts
+  twice. Cards are stored by canonical name and quantity. Anonymous visitors get the same analysis
+  from a paste without saving anything.
 - **The card index is built offline** by `deckbuilder data build` from Scryfall bulk data: one
   canonical printing per playable card, tags from the rules in `config/tags.yaml` merged with
   Scryfall Tagger community tags, per-set printing shards for exact-printing matches, and the
@@ -104,9 +111,13 @@ dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/status` | Index version, card count, configured sign-in providers |
-| `POST /api/decks/analyze` | `{ text, provider?, format?, lang?, eager? }` → match report, ranked archetypes, built decks |
-| `POST /api/decks/build` | `{ text, provider?, format?, lang?, unitId }` → one deck outside the eager set |
+| `POST /api/decks/analyze` | `{ text, provider?, format?, lang?, eager? }` or `{ collectionIds, … }` → match report, ranked archetypes, built decks |
+| `POST /api/decks/build` | same source plus `unitId` → one deck outside the eager set |
 | `POST /api/arena/parse` | multipart upload of Player.log files → compact Arena JSON |
+| `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/{id}` | The signed-in user's collections (name, kind, counts, cards) |
+| `POST /api/collections/{id}/import` | `{ text, provider?, mode: replace\|merge }` → report plus the updated collection |
+| `PUT /api/collections/{id}/cards`, `DELETE …/cards/{cardId}` | Set copies of a card by name (0 removes), remove a card |
+| `GET /api/cards/search?q=` | Card names starting with the query, for the add-by-name box |
 | `POST /api/cards/resolve` | Lookup only: rows in, the matching cards as an index slice out |
 | `GET /api/meta` | Tags, rules, archetypes and engine settings of the loaded index |
 | `GET /api/me`, `/auth/login/google`, `POST /auth/logout` | Account |

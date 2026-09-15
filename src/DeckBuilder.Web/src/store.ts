@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { readTheme, type Theme } from './theme';
-import type { AnalyzeResponse, DeckDto, StatusDto, UserInfo } from './types';
+import type { AnalyzeResponse, CollectionSummary, DeckDto, StatusDto, UserInfo } from './types';
 
 export type Lang = 'en' | 'pl';
 
@@ -8,6 +8,14 @@ export interface Toast {
   text: string;
   kind: 'success' | 'warning' | 'error';
 }
+
+/** What the current analysis was computed from: pasted text (quick mode) or stored collections of the signed-in user. */
+export type Source =
+  | { kind: 'text'; text: string; provider: string | null }
+  | { kind: 'collections'; ids: string[]; stamp: string };
+
+/** Which collections the decks are built from: every collection or a chosen subset. */
+export type Scope = 'all' | string[];
 
 export interface AppState {
   status: StatusDto | null;
@@ -20,9 +28,10 @@ export interface AppState {
   user: UserInfo | null;
   authAvailable: boolean;
   offline: boolean;
-  /** The collection text as imported (an export, a pasted list or the compact Arena JSON). */
-  text: string | null;
-  provider: string | null;
+  /** The signed-in user's collections; null when anonymous or not loaded yet. */
+  collections: CollectionSummary[] | null;
+  scope: Scope;
+  source: Source | null;
   analysis: AnalyzeResponse | null;
   analyzing: boolean;
   /** Unit id of a deck being built on demand. */
@@ -44,8 +53,9 @@ const initial: AppState = {
   user: null,
   authAvailable: false,
   offline: typeof navigator !== 'undefined' && navigator.onLine === false,
-  text: null,
-  provider: null,
+  collections: null,
+  scope: 'all',
+  source: null,
   analysis: null,
   analyzing: false,
   building: null,
@@ -81,4 +91,11 @@ export function useAppState(): AppState {
 
 export function hasCollection(s: AppState): boolean {
   return s.analysis !== null && !s.analysis.error;
+}
+
+/** Ids the current scope resolves to, in the order of the collection list. */
+export function scopeIds(s: AppState): string[] {
+  if (!s.collections) return [];
+  const all = s.collections.map((c) => c.id);
+  return s.scope === 'all' ? all : all.filter((id) => s.scope.includes(id));
 }

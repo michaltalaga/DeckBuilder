@@ -18,6 +18,7 @@ LocalSettings.Insert(builder.Configuration);
 var connectionString = builder.Configuration.GetConnectionString("Default") ?? "Data Source=App_Data/deckbuilder.db";
 builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlite(connectionString));
 builder.Services.AddScoped<UserService>();
+builder.Services.AddScoped<CollectionsService>();
 
 // Card index in memory for lookups (the engine runs in the browser over the user's own cards).
 builder.Services.AddSingleton<IndexHost>();
@@ -117,6 +118,7 @@ app.UseAuthorization();
 app.MapAuthEndpoints();
 app.MapCardEndpoints();
 app.MapAnalyzeEndpoints();
+app.MapCollectionEndpoints();
 // Unknown API paths are 404s; every other unknown path is a client-side route of the web app.
 app.MapFallback("/api/{**rest}", () => Results.NotFound());
 app.MapFallback("/auth/{**rest}", () => Results.NotFound());

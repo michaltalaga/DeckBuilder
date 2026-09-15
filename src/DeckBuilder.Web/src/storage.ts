@@ -8,6 +8,7 @@ export const keys = {
   language: 'settings.language',
   format: 'settings.format',
   analysis: 'analysis.cache',
+  scope: 'decks.scope',
 } as const;
 
 export async function getString(key: string): Promise<string | null> {

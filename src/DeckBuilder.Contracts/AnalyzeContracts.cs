@@ -4,11 +4,14 @@ namespace DeckBuilder.Contracts;
 // a pasted list or the compact Arena JSON) and receives the match report, the ranked archetypes and the
 // built decks with explanations already worded in the requested language.
 
-/// <summary>Collection text plus options. <paramref name="Provider"/> forces a format ("arena", "text", "moxfield", …); null detects it.</summary>
-public sealed record AnalyzeRequest(string Text, string? Provider, string? Format, string? Lang, int? Eager);
+/// <summary>
+/// The cards to analyse: either collection text (<paramref name="Provider"/> forces a format such as "arena" or "text";
+/// null detects it) or, for a signed-in user, the ids of stored collections whose cards are added up.
+/// </summary>
+public sealed record AnalyzeRequest(string? Text, string? Provider, string? Format, string? Lang, int? Eager, IReadOnlyList<Guid>? CollectionIds = null);
 
-/// <summary>Builds one deck that the analysis did not build eagerly. Same text and options as the analysis.</summary>
-public sealed record BuildRequest(string Text, string? Provider, string? Format, string? Lang, string UnitId);
+/// <summary>Builds one deck that the analysis did not build eagerly. Same source and options as the analysis.</summary>
+public sealed record BuildRequest(string? Text, string? Provider, string? Format, string? Lang, string UnitId, IReadOnlyList<Guid>? CollectionIds = null);
 
 public sealed record ArenaInfo(bool Snapshot, int SnapshotCards, int Decks, int CardPools, IReadOnlyList<string> DeckNames);
 

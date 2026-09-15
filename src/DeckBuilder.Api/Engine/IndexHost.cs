@@ -26,7 +26,43 @@ public sealed class IndexHost : IHostedService
     public string? DataDir { get; private set; }
     public string? Error { get; private set; }
 
+    private string[] _searchKeys = [];
+    private string[] _searchNames = [];
+
     public bool IsReady => Index is not null && Document is not null && Lookup is not null && Manifest is not null;
+
+    /// <summary>Card names starting with the query (letters and digits only, case-insensitive), in name order.</summary>
+    public IReadOnlyList<string> SearchNames(string query, int limit)
+    {
+        var key = DeckBuilder.Core.Matching.NameKey.Normalize(query);
+        if (key.Length == 0 || limit <= 0) return [];
+        var keys = _searchKeys;
+        var lo = 0;
+        var hi = keys.Length;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (string.CompareOrdinal(keys[mid], key) < 0) lo = mid + 1;
+            else hi = mid;
+        }
+        var result = new List<string>(limit);
+        for (var i = lo; i < keys.Length && result.Count < limit && keys[i].StartsWith(key, StringComparison.Ordinal); i++)
+            result.Add(_searchNames[i]);
+        return result;
+    }
+
+    private void BuildSearch(CardIndex index)
+    {
+        var entries = index.Cards
+            .Select(c => c.Name)
+            .Distinct(StringComparer.Ordinal)
+            .Select(n => (Key: DeckBuilder.Core.Matching.NameKey.Normalize(n), Name: n))
+            .OrderBy(e => e.Key, StringComparer.Ordinal)
+            .ThenBy(e => e.Name, StringComparer.Ordinal)
+            .ToArray();
+        _searchKeys = entries.Select(e => e.Key).ToArray();
+        _searchNames = entries.Select(e => e.Name).ToArray();
+    }
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -40,6 +76,7 @@ public sealed class IndexHost : IHostedService
                 var idsPath = Path.Combine(candidate, manifest.PrintingIds.Path);
                 if (File.Exists(idsPath)) index.SetPrintingIds(await File.ReadAllBytesAsync(idsPath, cancellationToken));
                 var arenaIds = await IndexFiles.LoadArenaIdsAsync(candidate, manifest, cancellationToken);
+                BuildSearch(index);
                 Manifest = manifest;
                 Document = document;
                 Index = index;

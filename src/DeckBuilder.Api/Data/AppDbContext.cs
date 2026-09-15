@@ -13,8 +13,30 @@ public class AppDbContext : DbContext
 
     public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
 
+    public DbSet<Collection> Collections => Set<Collection>();
+
+    public DbSet<CollectionCard> CollectionCards => Set<CollectionCard>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<Collection>(collection =>
+        {
+            collection.HasKey(c => c.Id);
+            collection.Property(c => c.Name).HasMaxLength(100).IsRequired();
+            collection.Property(c => c.Kind).HasMaxLength(20).IsRequired();
+            collection.HasIndex(c => c.UserId);
+            collection.HasOne(c => c.User).WithMany().HasForeignKey(c => c.UserId).OnDelete(DeleteBehavior.Cascade);
+            collection.HasMany(c => c.Cards).WithOne(k => k.Collection).HasForeignKey(k => k.CollectionId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CollectionCard>(card =>
+        {
+            card.HasKey(k => k.Id);
+            card.Property(k => k.Name).HasMaxLength(200).IsRequired();
+            card.Property(k => k.PrintingId).HasMaxLength(36);
+            card.HasIndex(k => new { k.CollectionId, k.Name }).IsUnique();
+        });
+
         modelBuilder.Entity<User>(user =>
         {
             user.HasKey(u => u.Id);

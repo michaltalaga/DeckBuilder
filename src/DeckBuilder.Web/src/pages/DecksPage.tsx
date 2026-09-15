@@ -1,25 +1,68 @@
 import { useNavigate } from 'react-router';
+import { setScope } from '../actions';
 import ColorPips from '../components/ColorPips';
 import DeckSummaryCard from '../components/DeckSummaryCard';
 import { Alert, Paper, Progress } from '../components/Ui';
 import { useT } from '../i18n';
-import { hasCollection, useAppState } from '../store';
+import { hasCollection, scopeIds, useAppState } from '../store';
 import type { RankedUnitDto } from '../types';
+
+function ScopeBar() {
+  const s = useAppState();
+  const t = useT();
+  if (!s.user || !s.collections || s.collections.length === 0) return null;
+  const selected = new Set(scopeIds(s));
+  const all = s.scope === 'all';
+  function toggle(id: string) {
+    const next = selected.has(id) ? [...selected].filter((x) => x !== id) : [...selected, id];
+    void setScope(next.length === s.collections!.length ? 'all' : next);
+  }
+  return (
+    <div className="scope mb-3">
+      <span className="muted small">{t('decks.scope')}:</span>
+      <button type="button" className={`chip ${all ? 'chip-primary' : 'chip-default chip-outlined'} chip-click`} onClick={() => void setScope('all')}>
+        {t('decks.scope.all')}
+      </button>
+      {s.collections.map((c) => (
+        <button
+          key={c.id}
+          type="button"
+          className={`chip ${!all && selected.has(c.id) ? 'chip-primary' : 'chip-default chip-outlined'} chip-click`}
+          onClick={() => toggle(c.id)}
+        >
+          {c.name}
+        </button>
+      ))}
+      {s.source?.kind === 'text' && (
+        <span className="row gap-2">
+          <span className="muted small">{t('decks.scope.quick')}</span>
+          <button type="button" className="btn btn-text btn-small" onClick={() => void setScope(s.scope)}>
+            {t('decks.scope.use')}
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
 
 export default function DecksPage() {
   const s = useAppState();
   const t = useT();
   const navigate = useNavigate();
+  const hasCollections = s.user !== null && (s.collections?.length ?? 0) > 0;
 
   if (!hasCollection(s) || !s.analysis) {
     return (
       <>
         <h1 className="title">{t('decks.title')}</h1>
+        <ScopeBar />
         {s.analyzing ? (
           <>
             <Progress className="mb-1" />
             <p className="muted small">{t('decks.analyzing')}</p>
           </>
+        ) : hasCollections ? (
+          <Alert severity="info">{t('decks.scope.empty')}</Alert>
         ) : (
           <Paper flat>
             <p className="mb-2">{t('decks.empty')}</p>
@@ -56,6 +99,7 @@ export default function DecksPage() {
   return (
     <>
       <h1 className="title">{t('decks.title')}</h1>
+      <ScopeBar />
       {s.analyzing && <Progress className="mb-3" />}
       {groups.length === 0 && !s.analyzing && (
         <Alert severity="info" className="mb-3">

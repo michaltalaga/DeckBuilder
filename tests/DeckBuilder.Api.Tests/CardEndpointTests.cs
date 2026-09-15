@@ -4,8 +4,10 @@ using DeckBuilder.Contracts;
 using DeckBuilder.Core.Index;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.DataBuild.Build;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DeckBuilder.Api.Tests;
 
@@ -39,6 +41,18 @@ public sealed class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLi
         return Task.CompletedTask;
     }
 
+    /// <summary>The account behind <see cref="TestAuthHandler"/>; collections reference it, so it has to exist in the database.</summary>
+    public async Task EnsureTestUserAsync()
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DeckBuilder.Api.Data.AppDbContext>();
+        var id = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        if (await db.Users.FindAsync(id) is not null) return;
+        var now = DateTime.UtcNow;
+        db.Users.Add(new DeckBuilder.Api.Data.User { Id = id, Email = "tester@example.com", DisplayName = "Tester", CreatedAt = now, LastLoginAt = now });
+        await db.SaveChangesAsync();
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
@@ -46,6 +60,11 @@ public sealed class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLi
         builder.UseSetting("Index:Path", IndexDir);
         builder.UseSetting("Authentication:Google:ClientId", "");
         builder.UseSetting("Authentication:Google:ClientSecret", "");
+        builder.ConfigureServices(services =>
+        {
+            services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
+            services.PostConfigure<AuthenticationOptions>(options => options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName);
+        });
     }
 
     private static string FindConfig() => FindUp("config", "tags.yaml");

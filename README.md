@@ -3,24 +3,28 @@
 What 60-card Magic: The Gathering decks can you build from the cards you own?
 
 DeckBuilder is a deterministic, LLM-free deck proposer. You give it your collection export
-(Archidekt, Moxfield, ManaBox, a simple `name,quantity` CSV or a plain "4 Lightning Bolt" list),
-it looks up exactly those cards, tags them with functional traits, scores a set of hand-defined
-archetypes against your collection, and assembles ready-to-play decks with an explanation for every
-card. Basic lands are treated as unlimited; each deck tells you how many to pull from your pile.
+(Archidekt, Moxfield, ManaBox, a simple `name,quantity` CSV, a plain "4 Lightning Bolt" list or
+an MTG Arena log), it looks up exactly those cards, tags them with functional traits, scores a set
+of hand-defined archetypes against your collection, and assembles ready-to-play decks with an
+explanation for every card. Basic lands are treated as unlimited; each deck tells you how many to
+pull from your pile.
 
-## Architecture: light on both ends
+## Architecture
 
-- **The browser does the deck building**, but only ever sees the cards you own. The Blazor
-  WebAssembly app parses your export locally, sends the rows to the API, and receives a small
-  slice of the card index: your cards, the five basic lands, and their tags. A typical collection
-  is a 30 KB response; the rules (`/api/meta`, about 20 KB) are cached per index version. The deck
-  engine then runs over a few hundred cards, which takes milliseconds.
-- **The API is a lookup service.** `DeckBuilder.Api` keeps the card index in memory (loaded once at
-  startup), answers `POST /api/cards/resolve` with dictionary lookups, hosts the web app on the same
-  origin, and handles Google sign-in with a SQLite database (EF Core, code-first, migrations).
+- **The web app is small and fast.** `DeckBuilder.Web` is a React + TypeScript app built with
+  Vite: about 100 KB of compressed JavaScript, no runtime to boot, installable as a PWA. It sends
+  the collection text to the API and renders what comes back; the last result is kept on the
+  device so a reload is instant and works offline.
+- **The API does the lookup and the deck building.** `DeckBuilder.Api` keeps the card index in
+  memory (loaded once at startup). `POST /api/decks/analyze` parses the collection text, matches
+  it, scores every archetype and builds the decks, returning the match report, the ranking and the
+  decks with explanations already worded in the requested language. That is about 50 ms of CPU
+  per collection. The API also hosts the web app on the same origin and handles Google sign-in
+  with a SQLite database (EF Core, code-first, migrations). Nothing about a collection is stored.
 - **The card index is built offline** by `deckbuilder data build` from Scryfall bulk data: one
   canonical printing per playable card, tags from the rules in `config/tags.yaml` merged with
-  Scryfall Tagger community tags, per-set printing shards for exact-printing matches.
+  Scryfall Tagger community tags, per-set printing shards for exact-printing matches, and the
+  MTG Arena card ids.
 
 ### Importing from MTG Arena
 
@@ -32,67 +36,83 @@ dump when an old log has one, every deck the player owns (the start-up deck cach
 decks and courses; WotC net decks and the precon catalog are skipped) and limited card pools.
 Deck-derived quantities are the most copies used in one deck, a lower bound of what is owned.
 
-Arena card ids (`grpId`) map to cards through Scryfall's `arena_id`, stored in `arena-ids.bin`;
-Alchemy "A-" rebalances map to their paper card. The app keeps only the compact
-`{"source":"mtga-log",…}` JSON it extracts, never the log. That JSON, or a plain `{"<grpId>": count}`
-export from another tracker, can also be pasted or given to `suggest`.
+The app streams the log files to `POST /api/arena/parse`, which returns the compact
+`{"source":"mtga-log",…}` JSON and keeps nothing. Arena card ids (`grpId`) map to cards through
+Scryfall's `arena_id`, stored in `arena-ids.bin`; Alchemy "A-" rebalances map to their paper card.
+The compact JSON, or a plain `{"<grpId>": count}` export from another tracker, can also be pasted
+or given to `suggest`.
 
 ## Repository layout
 
 ```
 config/                    tags.yaml, oracle-tag-map.yaml, settings.yaml, archetypes/*.yaml
-src/DeckBuilder.Core       engine: model, CSV providers, matching, feasibility, assembly, reporting
-src/DeckBuilder.Contracts  request/response types shared by the API and the web app
+src/DeckBuilder.Core       engine: model, CSV providers, Arena log parser, matching, feasibility, assembly, reporting
+src/DeckBuilder.Contracts  request/response types of the API
 src/DeckBuilder.DataBuild  Scryfall download, YAML config compiler, rule tagger, index writer/reader
 src/DeckBuilder.Cli        `data build`, `card <name>`, `suggest <csv>`
-src/DeckBuilder.Api        ASP.NET Core host: card lookup, Google sign-in, SQLite, serves the web app
-src/DeckBuilder.Web        Blazor WebAssembly PWA (MudBlazor), runs the engine over your cards
-tests/                     xUnit suites for Core, DataBuild, the API (integration) and web components (bUnit)
+src/DeckBuilder.Api        ASP.NET Core host: analysis and lookup endpoints, Google sign-in, SQLite, serves the web app
+src/DeckBuilder.Web        React + TypeScript + Vite app (PWA); its build lands in the API's wwwroot
+tests/                     xUnit suites for Core, DataBuild and the API (integration); Vitest in src/DeckBuilder.Web
 ```
 
 ## Local development
 
-Requirements: .NET 10 SDK.
+Requirements: .NET 10 SDK and Node.js LTS (22 or newer).
 
 ```bash
 # 1. Build the card index (downloads ~85 MB from Scryfall on first run, cached in .cache/scryfall)
 dotnet run --project src/DeckBuilder.Cli -- data build --out src/DeckBuilder.Api/App_Data/index
 
-# 2. Run the API; it serves the web app at https://localhost:7300
+# 2. Run the API. Building it also builds the web app (npm ci + vite build) into its wwwroot.
 dotnet run --project src/DeckBuilder.Api
+#    -> http://localhost:5300
 
 # Tests
 dotnet test
+cd src/DeckBuilder.Web && npm test
 ```
 
 In Visual Studio open `DeckBuilder.slnx`, set `DeckBuilder.Api` as the startup project and press
-Ctrl+F5 (start without debugging) with the `http` profile: http://localhost:5300. The API looks for
-the index in `Index:Path`, then `App_Data/index`, then `artifacts/data` at the repository root (the
-CLI's default output), so `--out artifacts/data` works too.
+Ctrl+F5 with the `http` profile. The API looks for the index in `Index:Path`, then `App_Data/index`,
+then `artifacts/data` at the repository root (the CLI's default output), so `--out artifacts/data`
+works too. If you run the `https` profile, make sure the development certificate Kestrel serves is
+trusted (`dotnet dev-certs https --clean` then `dotnet dev-certs https --trust`): browsers do not
+cache anything from an origin with a certificate error.
 
-Startup speed, measured on a Debug build: the app is interactive about one second after navigation
-and a 1,400-card collection is analysed in another two. A warm load transfers about 1 KB, because
-the ~210 fingerprinted framework files are served with a one-year immutable cache header (only
-`dotnet.js` and `blazor.webassembly.js`, which embed the boot manifest, are revalidated). Three
-things make it feel far slower:
+For UI work, run the Vite dev server with hot reload; the API is proxied, so start it first:
 
-- DevTools open with "Disable cache" checked: every load is then a cold load of the whole
-  framework (13 MB compressed for an unpublished build; `dotnet publish` trims it to a third).
-  Uncheck it, or close DevTools while measuring.
-- An untrusted `https://localhost` certificate: Chrome does not cache anything from a site with a
-  certificate error, so every load downloads all ~210 framework files again. Use the `http` profile,
-  or run `dotnet dev-certs https --trust` once and restart the browser.
-- The debugger attached to WebAssembly (F5): the debug proxy loads symbols for every assembly. Use
-  Ctrl+F5 unless you need to step through C# in the browser. Release builds are faster still.
+```bash
+cd src/DeckBuilder.Web && npm run dev
+#    -> http://localhost:5173
+```
+
+The web build is incremental: the API's MSBuild target reruns `vite build` only when files under
+`src/DeckBuilder.Web` changed. Skip it with `-p:SkipSpaBuild=true` when a prebuilt `dist` was
+copied into `wwwroot` already.
 
 The CLI can also run the whole engine locally:
 
 ```bash
-dotnet run --project src/DeckBuilder.Cli -- suggest src/DeckBuilder.Web/wwwroot/sample/collection-sample.csv --data artifacts/data --out artifacts/out
+dotnet run --project src/DeckBuilder.Cli -- suggest src/DeckBuilder.Web/public/sample/collection-sample.csv --data artifacts/data --out artifacts/out
 dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts/data
 ```
 
 `suggest` accepts `--format modern|pioneer|standard|legacy|vintage|pauper` and `--lang pl`.
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/status` | Index version, card count, configured sign-in providers |
+| `POST /api/decks/analyze` | `{ text, provider?, format?, lang?, eager? }` → match report, ranked archetypes, built decks |
+| `POST /api/decks/build` | `{ text, provider?, format?, lang?, unitId }` → one deck outside the eager set |
+| `POST /api/arena/parse` | multipart upload of Player.log files → compact Arena JSON |
+| `POST /api/cards/resolve` | Lookup only: rows in, the matching cards as an index slice out |
+| `GET /api/meta` | Tags, rules, archetypes and engine settings of the loaded index |
+| `GET /api/me`, `/auth/login/google`, `POST /auth/logout` | Account |
+
+Every `POST` needs the `X-Requested-With: XMLHttpRequest` header, the cross-site request forgery
+guard for cookie sessions.
 
 ## Configuration
 
@@ -109,8 +129,7 @@ Config is validated at build time; unknown tags or roles fail the build.
 ## Accounts: Google sign-in
 
 - Google sign-in through the ASP.NET Core Google handler, opened in a popup so the app keeps its
-  state; a 30-day sliding cookie session (`SameSite=Lax`, HttpOnly); `POST /auth/logout` requires
-  the `X-Requested-With: XMLHttpRequest` header as a CSRF guard, as does the lookup endpoint.
+  state; a 30-day sliding cookie session (`SameSite=Lax`, HttpOnly).
 - SQLite via EF Core: POCO entities in `src/DeckBuilder.Api/Data/Entities.cs` (`User`,
   `ExternalLogin`), migrations in `Data/Migrations`, applied at startup. Database file:
   `App_Data/deckbuilder.db` (`ConnectionStrings:Default`).
@@ -143,11 +162,12 @@ Schema changes: edit the entities, then `dotnet ef migrations add <Name> --proje
 
 ## Deployment
 
-The `Dockerfile` builds the API with the web app included. Mount `/app/App_Data` for the database
-and put the built index at `/app/App_Data/index` (or set `Index__Path`). Run behind HTTPS with
-`ForwardedHeaders__Enabled=true`, and provide the Google values as environment variables
-(`Authentication__Google__ClientId`, `Authentication__Google__ClientSecret`). Refresh the index by
-running `data build` again and restarting the container; the weekly refresh can be a cron job.
+The `Dockerfile` builds the web app in a Node stage and the API with it included. Mount
+`/app/App_Data` for the database and put the built index at `/app/App_Data/index` (or set
+`Index__Path`). Run behind HTTPS with `ForwardedHeaders__Enabled=true`, and provide the Google
+values as environment variables (`Authentication__Google__ClientId`,
+`Authentication__Google__ClientSecret`). Refresh the index by running `data build` again and
+restarting the container; the weekly refresh can be a cron job.
 
 ## Attribution
 

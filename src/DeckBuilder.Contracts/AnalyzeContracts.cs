@@ -1,0 +1,107 @@
+namespace DeckBuilder.Contracts;
+
+// The deck engine runs on the API: the browser sends the collection text it got from the user (an export,
+// a pasted list or the compact Arena JSON) and receives the match report, the ranked archetypes and the
+// built decks with explanations already worded in the requested language.
+
+/// <summary>Collection text plus options. <paramref name="Provider"/> forces a format ("arena", "text", "moxfield", …); null detects it.</summary>
+public sealed record AnalyzeRequest(string Text, string? Provider, string? Format, string? Lang, int? Eager);
+
+/// <summary>Builds one deck that the analysis did not build eagerly. Same text and options as the analysis.</summary>
+public sealed record BuildRequest(string Text, string? Provider, string? Format, string? Lang, string UnitId);
+
+public sealed record ArenaInfo(bool Snapshot, int SnapshotCards, int Decks, int CardPools, IReadOnlyList<string> DeckNames);
+
+public sealed record ParsedInfo(string ProviderId, string ProviderName, ArenaInfo? Arena);
+
+public sealed record FuzzyDto(int Line, string RawName, string CardName, int Distance);
+
+public sealed record UnmatchedDto(int Line, string Name, int Quantity, string? Suggestion);
+
+public sealed record ExcludedDto(int Line, string Name, int Quantity, string Reason);
+
+public sealed record ReportDto(
+    int TotalRows,
+    int MatchedRows,
+    int MatchedCards,
+    int MatchedCopies,
+    IReadOnlyList<FuzzyDto> Fuzzy,
+    IReadOnlyList<UnmatchedDto> Unmatched,
+    IReadOnlyList<ExcludedDto> Excluded);
+
+public sealed record ComponentsDto(double Engine, double Payoff, double Fuel, double Support, double Depth, double Mana);
+
+/// <summary>One archetype in one color combination, scored against the collection.</summary>
+public sealed record RankedUnitDto(
+    string Id,
+    string ArchetypeId,
+    string Name,
+    string Description,
+    string Colors,
+    double Score,
+    bool PassesGate,
+    IReadOnlyList<string> Failures,
+    ComponentsDto Components);
+
+public sealed record WarningDto(string Kind, string Text);
+
+public sealed record TagDto(string Name, string Provenance);
+
+/// <summary>One card of a deck with the reasons it was picked. Image URLs point at Scryfall's CDN.</summary>
+public sealed record EntryDto(
+    string Name,
+    int Copies,
+    int Owned,
+    string ManaCost,
+    string TypeLine,
+    string Role,
+    string Reason,
+    IReadOnlyList<string> Picks,
+    IReadOnlyList<TagDto> Tags,
+    string? Image,
+    string? ImageLarge,
+    string? ImageBack);
+
+public sealed record BasicDto(string Color, string Name, int Count);
+
+public sealed record SourceDto(string Color, int Count);
+
+public sealed record QuotaDto(string Label, int Have, int Min);
+
+public sealed record ExportDto(string Moxfield, string Archidekt);
+
+public sealed record DeckDto(
+    string Id,
+    string Name,
+    string Description,
+    string Colors,
+    double Feasibility,
+    double Coherence,
+    int TotalCards,
+    int LandCount,
+    double AverageMv,
+    IReadOnlyList<string> Highlights,
+    IReadOnlyList<WarningDto> Warnings,
+    ComponentsDto Components,
+    IReadOnlyList<EntryDto> Creatures,
+    IReadOnlyList<EntryDto> Spells,
+    IReadOnlyList<EntryDto> Lands,
+    IReadOnlyList<BasicDto> Basics,
+    int[] Curve,
+    int[] CurveTarget,
+    IReadOnlyList<SourceDto> Sources,
+    IReadOnlyList<QuotaDto> Quotas,
+    ExportDto Export);
+
+/// <summary><paramref name="Error"/> is a parse error code ("empty", "unknown-format", "arena-empty", …); everything else is empty then.</summary>
+public sealed record AnalyzeResponse(
+    string IndexVersion,
+    string Lang,
+    ParsedInfo Parsed,
+    ReportDto Report,
+    IReadOnlyList<RankedUnitDto> Ranked,
+    IReadOnlyDictionary<string, DeckDto> Decks,
+    string? Error);
+
+/// <summary>The compact JSON extracted from uploaded Arena logs; the app imports it like any other collection text.</summary>
+public sealed record ArenaParseResponse(string Text, ArenaInfo Info, int Cards);

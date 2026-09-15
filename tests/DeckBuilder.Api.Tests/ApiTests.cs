@@ -66,12 +66,12 @@ public sealed class TestAuthHandler : AuthenticationHandler<AuthenticationScheme
 public class AuthEndpointTests
 {
     [Fact]
-    public async Task MeIsUnauthorizedWhenAnonymous()
+    public async Task MeIsEmptyWhenAnonymous()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         using var response = await client.GetAsync("/api/me");
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
     [Fact]
@@ -140,13 +140,17 @@ public class AuthEndpointTests
     }
 
     [Fact]
-    public async Task ServesTheBlazorAppForUnknownRoutes()
+    public async Task ServesTheWebAppForClientRoutesButNotForUnknownApiPaths()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
         using var response = await client.GetAsync("/decks/aristocrats-B");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("<div id=\"app\">", await response.Content.ReadAsStringAsync());
+        Assert.Equal("no-cache", response.Headers.CacheControl?.ToString());
+        Assert.Contains("<div id=\"root\">", await response.Content.ReadAsStringAsync());
+
+        using var api = await client.GetAsync("/api/no-such-thing");
+        Assert.Equal(HttpStatusCode.NotFound, api.StatusCode);
     }
 }
 

@@ -34,9 +34,10 @@ public static class AuthEndpoints
             return Results.NoContent();
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
+        // Anonymous is a normal state, not an error: 204 keeps the browser console clean on every page load.
         app.MapGet("/api/me", (ClaimsPrincipal user) =>
         {
-            if (user.Identity?.IsAuthenticated != true) return Results.Unauthorized();
+            if (user.Identity?.IsAuthenticated != true) return Results.NoContent();
             var info = new UserInfo(
                 user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "",
                 user.FindFirstValue(ClaimTypes.Name) ?? "",
@@ -56,7 +57,8 @@ public static class AuthEndpoints
         <p>Signed in. You can close this window.</p>
         <script>
           if (window.opener && !window.opener.closed) {
-            window.opener.postMessage({ type: 'deckbuilder-auth' }, window.location.origin);
+            // The message carries no data; any origin may receive it (the Vite dev server runs on another port).
+            window.opener.postMessage({ type: 'deckbuilder-auth' }, '*');
             window.close();
           } else {
             window.location.replace('/');

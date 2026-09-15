@@ -97,57 +97,35 @@ app.UseHttpsRedirection();
 
 app.UseResponseCompression();
 
-// Framework files carry a content hash in their name (MudBlazor.z4j5evj81o.wasm), so they can be cached
-// forever even in Development; a rebuild produces new names. Only dotnet.js and blazor.webassembly.js
-// keep the default no-cache, because they embed the boot manifest that changes with every build.
-app.Use(async (context, next) =>
-{
-    var path = context.Request.Path.Value ?? "";
-    if (path.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase) && FingerprintedAsset.IsMatch(path))
-    {
-        context.Response.OnStarting(() =>
-        {
-            if (context.Response.StatusCode == StatusCodes.Status200OK)
-                context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
-            return Task.CompletedTask;
-        });
-    }
-    await next();
-});
-app.UseBlazorFrameworkFiles();
-app.UseStaticFiles(new StaticFileOptions
+// The web app is the Vite build copied into wwwroot: files under /assets/ carry a content hash and never
+// change, everything else (index.html, the service worker, the manifest) is revalidated on every load.
+var spaFiles = new StaticFileOptions
 {
     OnPrepareResponse = context =>
     {
-        // Versioned card index files never change; manifest.json must always be revalidated.
         var path = context.Context.Request.Path.Value ?? "";
-        if (path.StartsWith("/data/", StringComparison.OrdinalIgnoreCase))
-        {
-            context.Context.Response.Headers.CacheControl = path.EndsWith("manifest.json", StringComparison.OrdinalIgnoreCase)
-                ? "no-cache"
-                : "public, max-age=31536000, immutable";
-        }
+        context.Context.Response.Headers.CacheControl = path.StartsWith("/assets/", StringComparison.OrdinalIgnoreCase)
+            ? "public, max-age=31536000, immutable"
+            : "no-cache";
     },
-});
+};
+app.UseStaticFiles(spaFiles);
 
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapAuthEndpoints();
 app.MapCardEndpoints();
-app.MapFallbackToFile("index.html");
+app.MapAnalyzeEndpoints();
+// Unknown API paths are 404s; every other unknown path is a client-side route of the web app.
+app.MapFallback("/api/{**rest}", () => Results.NotFound());
+app.MapFallback("/auth/{**rest}", () => Results.NotFound());
+app.MapFallbackToFile("index.html", spaFiles);
 
 app.Run();
 
 /// <summary>Exposed for integration tests.</summary>
 public partial class Program;
-
-internal static partial class FingerprintedAsset
-{
-    private static readonly System.Text.RegularExpressions.Regex Pattern = new(@"\.[a-z0-9]{10}\.(wasm|js|dat|blat|pdb|json|webcil)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-    public static bool IsMatch(string path) => Pattern.IsMatch(path);
-}
 
 internal static class LocalSettings
 {

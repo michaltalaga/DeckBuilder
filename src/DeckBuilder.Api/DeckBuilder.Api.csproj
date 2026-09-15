@@ -4,22 +4,54 @@
     <TargetFramework>net10.0</TargetFramework>
     <UserSecretsId>deckbuilder-api-7d3c5b0a</UserSecretsId>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The React app next door. Its Vite build is copied into wwwroot, which is generated and git-ignored. -->
+    <SpaRoot>$(MSBuildThisFileDirectory)..\DeckBuilder.Web\</SpaRoot>
+    <SpaDist>$(SpaRoot)dist\</SpaDist>
+    <SpaOutput>$(MSBuildThisFileDirectory)wwwroot\</SpaOutput>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\DeckBuilder.Web\DeckBuilder.Web.csproj" />
     <ProjectReference Include="..\DeckBuilder.Contracts\DeckBuilder.Contracts.csproj" />
     <ProjectReference Include="..\DeckBuilder.DataBuild\DeckBuilder.DataBuild.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="10.0.12" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.12" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
   </ItemGroup>
+
+  <ItemGroup>
+    <SpaInput Include="$(SpaRoot)src\**\*;$(SpaRoot)public\**\*;$(SpaRoot)index.html;$(SpaRoot)package.json;$(SpaRoot)package-lock.json;$(SpaRoot)vite.config.ts;$(SpaRoot)tsconfig*.json" />
+  </ItemGroup>
+
+  <!--
+    Builds the web app when its sources changed (npm ci on first run, then vite build) and copies dist into wwwroot,
+    so F5 in Visual Studio and `dotnet run` serve the current app. Needs Node.js. Skip with -p:SkipSpaBuild=true
+    when a prebuilt dist was copied into wwwroot already (the Dockerfile does that).
+  -->
+  <Target Name="BuildSpa"
+          BeforeTargets="BeforeBuild"
+          Inputs="@(SpaInput)"
+          Outputs="$(SpaOutput)index.html"
+          Condition="'$(SkipSpaBuild)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(SpaRoot)" Condition="!Exists('$(SpaRoot)node_modules')" />
+    <Exec Command="npm run build" WorkingDirectory="$(SpaRoot)" />
+    <RemoveDir Directories="$(SpaOutput)" />
+    <ItemGroup>
+      <SpaDistFile Include="$(SpaDist)**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SpaDistFile)" DestinationFiles="@(SpaDistFile->'$(SpaOutput)%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
+
+  <!-- wwwroot appears after evaluation, so the files are registered for publish here rather than by the default glob. -->
+  <Target Name="IncludeSpaInPublish" AfterTargets="BuildSpa" Condition="'$(SkipSpaBuild)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <Content Include="wwwroot\**" Exclude="@(Content)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
 </Project>

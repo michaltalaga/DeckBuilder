@@ -49,6 +49,11 @@ public sealed record ResolveResponse(
 [JsonSerializable(typeof(ResolveRequest))]
 [JsonSerializable(typeof(ResolveResponse))]
 [JsonSerializable(typeof(IndexMeta))]
+[JsonSerializable(typeof(AnalyzeRequest))]
+[JsonSerializable(typeof(BuildRequest))]
+[JsonSerializable(typeof(AnalyzeResponse))]
+[JsonSerializable(typeof(DeckDto))]
+[JsonSerializable(typeof(ArenaParseResponse))]
 public partial class ContractsJsonContext : JsonSerializerContext
 {
 }

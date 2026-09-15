@@ -30,3 +30,8 @@ src/DeckBuilder.Api/appsettings.Development.json
 
 # Claude Code worktrees of other sessions
 .claude/worktrees/
+
+# Generated web app build (Vite) and its dependencies
+src/DeckBuilder.Api/wwwroot/
+src/DeckBuilder.Web/node_modules/
+src/DeckBuilder.Web/dist/

@@ -165,6 +165,37 @@ public class CardEndpointTests : IClassFixture<IndexedApiFactory>
     }
 
     [Fact]
+    public async Task ResolveMatchesArenaCardIds()
+    {
+        using var client = _factory.CreateClient();
+        var request = new ResolveRequest(
+        [
+            new ResolveRow(1, "", 4, null, null, null, 0, 70001),
+            new ResolveRow(2, "", 2, null, null, null, 0, 70003),
+            new ResolveRow(3, "", 1, null, null, null, 0, 70004),
+        ]);
+        using var message = new HttpRequestMessage(HttpMethod.Post, "/api/cards/resolve")
+        {
+            Content = JsonContent.Create(request, ContractsJsonContext.Default.ResolveRequest),
+        };
+        message.Headers.Add("X-Requested-With", "XMLHttpRequest");
+        using var response = await client.SendAsync(message);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var resolved = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ResolveResponse);
+        Assert.NotNull(resolved);
+
+        // Plains + Lightning Bolt: 70001 is a paper printing, 70003 its Alchemy "A-" rebalance; both land on the paper card.
+        Assert.Equal(2, resolved.Cards.Count);
+        Assert.Equal(2, resolved.Matched.Count);
+        Assert.All(resolved.Matched, m => Assert.Equal((int)MatchMethod.ArenaId, m.Method));
+        Assert.Equal(resolved.Matched[0].CardId, resolved.Matched[1].CardId);
+        // 70004 is an Alchemy-only card with no paper counterpart.
+        var unmatched = Assert.Single(resolved.Unmatched);
+        Assert.Equal("Arena #70004", unmatched.Name);
+        Assert.Null(unmatched.Suggestion);
+    }
+
+    [Fact]
     public async Task ResolveRequiresTheXhrHeader()
     {
         using var client = _factory.CreateClient();

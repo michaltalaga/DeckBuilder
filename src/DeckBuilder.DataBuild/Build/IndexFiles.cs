@@ -35,6 +35,14 @@ public static class IndexFiles
         if (File.Exists(idsPath)) index.SetPrintingIds(await File.ReadAllBytesAsync(idsPath, ct));
         return index;
     }
+
+    /// <summary>MTG Arena card ids of the index; empty for indexes built before arena-ids.bin existed.</summary>
+    public static async Task<ArenaIdMap> LoadArenaIdsAsync(string dataDir, IndexManifest manifest, CancellationToken ct = default)
+    {
+        if (manifest.ArenaIds.Path.Length == 0) return ArenaIdMap.Empty;
+        var path = Path.Combine(dataDir, manifest.ArenaIds.Path);
+        return File.Exists(path) ? ArenaIdMap.Parse(await File.ReadAllBytesAsync(path, ct)) : ArenaIdMap.Empty;
+    }
 }
 
 /// <summary>Printing lookup over the shard files of a data folder, loaded lazily per set.</summary>

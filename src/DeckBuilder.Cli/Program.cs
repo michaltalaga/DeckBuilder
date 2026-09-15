@@ -43,6 +43,7 @@ buildCommand.SetAction(async (parseResult, ct) =>
     foreach (var (slug, n) in report.HitsPerSlug.OrderBy(kv => kv.Key, StringComparer.Ordinal)) Console.WriteLine($"  tagger {slug}: {n}");
     if (report.UnknownSlugs.Count > 0) Console.WriteLine($"unknown Tagger slugs: {string.Join(", ", report.UnknownSlugs)}");
     Console.WriteLine($"image urls: {report.ImageUrlMismatches} mismatches of {report.ImageUrlChecked}");
+    Console.WriteLine($"arena ids: {report.ArenaIds} mapped ({report.ArenaIdsFromRebalanced} rebalanced A- cards mapped by name)");
     return 0;
 });
 var dataCommand = new Command("data", "Card index maintenance") { buildCommand };
@@ -72,9 +73,9 @@ cardCommand.SetAction(async (parseResult, ct) =>
 });
 
 // suggest <csv>
-var csvArgument = new Argument<string>("csv") { Description = "Collection export (Archidekt, Moxfield, ManaBox, simple CSV or text list)" };
+var csvArgument = new Argument<string>("csv") { Description = "Collection export (Archidekt, Moxfield, ManaBox, simple CSV, text list or MTG Arena Player.log)" };
 var formatOption = new Option<string?>("--format") { Description = "Legality filter: standard, pioneer, modern, legacy, vintage, pauper" };
-var providerOption = new Option<string>("--provider") { Description = "auto, archidekt, moxfield, manabox, simple, text", DefaultValueFactory = _ => "auto" };
+var providerOption = new Option<string>("--provider") { Description = "auto, archidekt, moxfield, manabox, simple, text, arena", DefaultValueFactory = _ => "auto" };
 var reportOutOption = new Option<string?>("--out") { Description = "Folder for Markdown reports and export files" };
 var topOption = new Option<int>("--top") { Description = "How many decks to build", DefaultValueFactory = _ => 12 };
 var suggestCommand = new Command("suggest", "Rank archetypes for a collection and build the decks you can play") { csvArgument, dataOption, langOption, formatOption, providerOption, reportOutOption, topOption };
@@ -104,9 +105,17 @@ suggestCommand.SetAction(async (parseResult, ct) =>
     }
     var lookup = new FilePrintingLookup(dataDir, manifest);
     lookup.Preload(parsedCollection.Rows.Where(r => r.SetCode is not null).Select(r => r.SetCode!));
-    var collection = new CollectionMatcher(index, lookup).Match(parsedCollection.Rows);
+    var arenaIds = await IndexFiles.LoadArenaIdsAsync(dataDir, manifest, ct);
+    var collection = new CollectionMatcher(index, lookup, arenaIds).Match(parsedCollection.Rows);
     var r = collection.Report;
     Console.WriteLine($"provider: {parsedCollection.ProviderName}; rows: {r.TotalRows}; matched: {r.MatchedRows} rows / {r.MatchedCards} cards / {r.MatchedCopies} copies; fuzzy: {r.Fuzzy.Count}; unmatched: {r.Unmatched.Count}; excluded: {r.Excluded.Count}");
+    if (parsedCollection.Arena is { } arena)
+    {
+        Console.WriteLine(arena.Snapshot
+            ? $"arena: full collection snapshot in the log, {arena.SnapshotCards} distinct cards"
+            : $"arena: no collection dump in the log (Arena stopped logging it in 2021); cards come from {arena.Decks} decks and {arena.CardPools} card pools"
+              + (arena.DeckNames.Count > 0 ? $": {string.Join(", ", arena.DeckNames)}" : ""));
+    }
     foreach (var m in r.ByMethod.OrderBy(kv => kv.Key)) Console.WriteLine($"  {m.Key}: {m.Value}");
     foreach (var fz in r.Fuzzy) Console.WriteLine($"  fuzzy line {fz.Line}: '{fz.RawName}' -> {fz.Card.Name} (d={fz.Distance})");
     foreach (var u in r.Unmatched) Console.WriteLine($"  unmatched line {u.Line}: '{u.Name}' x{u.Quantity}" + (u.Suggestion is null ? "" : $" (did you mean {u.Suggestion}?)"));

@@ -36,6 +36,9 @@ public sealed class BuildReport
     public Dictionary<string, int> HitsPerTag { get; set; } = new();
     public int ImageUrlMismatches { get; set; }
     public int ImageUrlChecked { get; set; }
+    /// <summary>MTG Arena card ids mapped to an indexed card, and how many of them are "A-" rebalances mapped by name.</summary>
+    public int ArenaIds { get; set; }
+    public int ArenaIdsFromRebalanced { get; set; }
     public TimeSpan Elapsed { get; set; }
 }
 
@@ -151,7 +154,11 @@ public sealed class IndexBuilder
             Archetypes = config.Archetypes,
             Settings = config.Settings,
         };
-        var written = await IndexWriter.WriteAsync(_options.OutDir, cardsList, processor.Printings, meta, _options.KeepOld, ct);
+        var arenaIds = IndexWriter.BuildArenaIds(cardsList, processor.ArenaPrintings, out var viaRebalanced);
+        report.ArenaIds = arenaIds.Count;
+        report.ArenaIdsFromRebalanced = viaRebalanced;
+        _log.WriteLine($"arena: {arenaIds.Count} Arena card ids mapped, {viaRebalanced} of them rebalanced \"A-\" cards mapped to their paper card");
+        var written = await IndexWriter.WriteAsync(_options.OutDir, cardsList, processor.Printings, arenaIds, meta, _options.KeepOld, ct);
         report.Version = written.Version;
         report.Elapsed = watch.Elapsed;
         _log.WriteLine($"index {written.Version} written to {written.VersionDir} in {watch.Elapsed.TotalSeconds:F1}s");

@@ -22,6 +22,21 @@ card. Basic lands are treated as unlimited; each deck tells you how many to pull
   canonical printing per playable card, tags from the rules in `config/tags.yaml` merged with
   Scryfall Tagger community tags, per-set printing shards for exact-printing matches.
 
+### Importing from MTG Arena
+
+Arena writes `%USERPROFILE%\AppData\LocalLow\Wizards Of The Coast\MTGA\Player.log` (and
+`Player-prev.log` from the previous run) when **Options → Account → Detailed Logs (Plugin Support)**
+is on; the file is rewritten at every start. Since 2021 the client no longer logs the whole
+collection, so the importer reads what is still there: the legacy `PlayerInventory.GetPlayerCardsV3`
+dump when an old log has one, every deck the player owns (the start-up deck cache, deck saves, event
+decks and courses; WotC net decks and the precon catalog are skipped) and limited card pools.
+Deck-derived quantities are the most copies used in one deck, a lower bound of what is owned.
+
+Arena card ids (`grpId`) map to cards through Scryfall's `arena_id`, stored in `arena-ids.bin`;
+Alchemy "A-" rebalances map to their paper card. The app keeps only the compact
+`{"source":"mtga-log",…}` JSON it extracts, never the log. That JSON, or a plain `{"<grpId>": count}`
+export from another tracker, can also be pasted or given to `suggest`.
+
 ## Repository layout
 
 ```

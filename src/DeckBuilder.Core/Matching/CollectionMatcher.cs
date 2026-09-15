@@ -1,21 +1,24 @@
+using System.Globalization;
 using DeckBuilder.Core.Csv;
 using DeckBuilder.Core.Index;
 using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Core.Matching;
 
-/// <summary>Matches export rows to index cards: printing, Scryfall id, exact name, face name, then fuzzy name.</summary>
+/// <summary>Matches export rows to index cards: Arena id, printing, Scryfall id, exact name, face name, then fuzzy name.</summary>
 public sealed class CollectionMatcher
 {
     private const int Excluded = -2;
 
     private readonly CardIndex _index;
     private readonly IPrintingLookup _lookup;
+    private readonly ArenaIdMap _arenaIds;
 
-    public CollectionMatcher(CardIndex index, IPrintingLookup? lookup = null)
+    public CollectionMatcher(CardIndex index, IPrintingLookup? lookup = null, ArenaIdMap? arenaIds = null)
     {
         _index = index;
         _lookup = lookup ?? NullPrintingLookup.Instance;
+        _arenaIds = arenaIds ?? ArenaIdMap.Empty;
     }
 
     public Collection Match(IReadOnlyList<CollectionRow> rows)
@@ -36,6 +39,12 @@ public sealed class CollectionMatcher
             if (cardId == Excluded) continue;
             if (cardId < 0)
             {
+                if (row.ArenaId is { } unknownArenaId && row.Name.Length == 0)
+                {
+                    // An Arena card id the index cannot place: a digital-only card, or a printing Scryfall has no arena_id for.
+                    report.Unmatched.Add(new UnmatchedRow(row.Line, "Arena #" + unknownArenaId.ToString(CultureInfo.InvariantCulture), row.Quantity, null, 0));
+                    continue;
+                }
                 var (suggestion, d) = Suggest(row.Name);
                 report.Unmatched.Add(new UnmatchedRow(row.Line, row.Name, row.Quantity, suggestion, d));
                 continue;
@@ -57,6 +66,13 @@ public sealed class CollectionMatcher
 
     private (int cardId, MatchMethod method, string? printingId, int distance) Resolve(CollectionRow row, MatchReport report)
     {
+        // 0. MTG Arena card id (grpId) from an Arena log; such rows have no name to fall back to.
+        if (row.ArenaId is { } arenaId)
+        {
+            if (_arenaIds.TryResolve(arenaId, out var byArena)) return (byArena, MatchMethod.ArenaId, null, 0);
+            if (row.Name.Length == 0) return (-1, MatchMethod.ArenaId, null, 0);
+        }
+
         // 1. Set code + collector number through a printing shard.
         if (row.SetCode is not null && row.CollectorNumber is not null
             && _lookup.TryResolve(row.SetCode, CollectorNumbers.Normalize(row.CollectorNumber), out var byPrinting, out var pid))

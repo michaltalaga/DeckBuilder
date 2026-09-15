@@ -11,6 +11,8 @@ public enum MatchMethod
     ExactName = 2,
     FaceName = 3,
     Fuzzy = 4,
+    /// <summary>MTG Arena card id (grpId) resolved through the index's arena ids.</summary>
+    ArenaId = 5,
 }
 
 /// <summary>One matched row of the export, kept for export lines and thumbnails.</summary>

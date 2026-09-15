@@ -109,6 +109,13 @@ public sealed class DeckWorkflow
         else await _storage.RemoveAsync(FormatKey);
     }
 
+    /// <summary>
+    /// Imports cards read from MTG Arena logs in the browser. Only the compact JSON form (Arena card ids and counts)
+    /// is sent to the API and kept on the device, never the log.
+    /// </summary>
+    public Task ImportArenaAsync(DeckBuilder.Core.Arena.ArenaCollection arena)
+        => ImportAsync(arena.ToJson(), DeckBuilder.Core.Arena.ArenaCollection.ProviderId);
+
     public async Task ImportAsync(string text, string? providerId, bool persist = true)
     {
         if (!_state.Ready || _meta is null) return;
@@ -130,7 +137,7 @@ public sealed class DeckWorkflow
             }
 
             var clock = Stopwatch.StartNew();
-            var rows = parsed.Rows.Select(r => new ResolveRow(r.Line, r.Name, r.Quantity, r.SetCode, r.CollectorNumber, r.ScryfallId, (int)r.Finish)).ToList();
+            var rows = parsed.Rows.Select(r => new ResolveRow(r.Line, r.Name, r.Quantity, r.SetCode, r.CollectorNumber, r.ScryfallId, (int)r.Finish, r.ArenaId)).ToList();
             var (response, error) = await _api.ResolveAsync(new ResolveRequest(rows));
             if (response is null)
             {

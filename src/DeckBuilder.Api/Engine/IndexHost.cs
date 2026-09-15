@@ -21,6 +21,8 @@ public sealed class IndexHost : IHostedService
     public IndexDocument? Document { get; private set; }
     public IndexManifest? Manifest { get; private set; }
     public FilePrintingLookup? Lookup { get; private set; }
+    /// <summary>MTG Arena card ids → cards; empty for indexes built before arena-ids.bin existed.</summary>
+    public ArenaIdMap ArenaIds { get; private set; } = ArenaIdMap.Empty;
     public string? DataDir { get; private set; }
     public string? Error { get; private set; }
 
@@ -37,13 +39,15 @@ public sealed class IndexHost : IHostedService
                 var index = CardIndex.Build(document, meta);
                 var idsPath = Path.Combine(candidate, manifest.PrintingIds.Path);
                 if (File.Exists(idsPath)) index.SetPrintingIds(await File.ReadAllBytesAsync(idsPath, cancellationToken));
+                var arenaIds = await IndexFiles.LoadArenaIdsAsync(candidate, manifest, cancellationToken);
                 Manifest = manifest;
                 Document = document;
                 Index = index;
                 Lookup = new FilePrintingLookup(candidate, manifest);
+                ArenaIds = arenaIds;
                 DataDir = candidate;
                 Error = null;
-                _logger.LogInformation("Card index {Version} loaded from {Path}: {Count} cards", manifest.Version, candidate, index.Cards.Length);
+                _logger.LogInformation("Card index {Version} loaded from {Path}: {Count} cards, {ArenaCount} Arena ids", manifest.Version, candidate, index.Cards.Length, arenaIds.Count);
                 return;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException)

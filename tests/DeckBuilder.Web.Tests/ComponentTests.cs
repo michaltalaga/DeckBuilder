@@ -110,6 +110,24 @@ public class ComponentTests : BunitContext, IAsyncLifetime
     }
 
     [Fact]
+    public void MatchReportExplainsArenaImports()
+    {
+        var report = new MatchReport { TotalRows = 2, MatchedRows = 1, MatchedCards = 1, MatchedCopies = 4 };
+        report.Unmatched.Add(new UnmatchedRow(2, "Arena #99999", 1, null, 0));
+        var parsed = new ParsedCollection
+        {
+            ProviderId = "arena",
+            ProviderName = "MTG Arena log",
+            Rows = [],
+            Arena = new DeckBuilder.Core.Arena.ArenaImportInfo(false, 0, 3, 1, ["Merfolk Teeny"]),
+        };
+        var cut = Render<MatchReportView>(p => p.Add(x => x.Report, report).Add(x => x.Parsed, parsed));
+        Assert.Contains("decks: 3, card pools: 1", cut.Markup);
+        Assert.Contains("Merfolk Teeny", cut.Markup);
+        Assert.Contains("Nothing to fix on your side", cut.Markup);
+    }
+
+    [Fact]
     public void PolishStringsSwitchWithoutReload()
     {
         var state = Services.GetRequiredService<AppState>();

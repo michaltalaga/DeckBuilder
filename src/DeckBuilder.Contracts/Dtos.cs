@@ -18,8 +18,8 @@ public sealed record UserInfo(string Id, string Name, string? Email, string? Ava
 
 public sealed record ProvidersResponse(IReadOnlyList<string> Providers);
 
-/// <summary>One parsed line of a collection export.</summary>
-public sealed record ResolveRow(int Line, string Name, int Quantity, string? Set, string? Number, string? ScryfallId, int Finish);
+/// <summary>One parsed line of a collection export. Rows from an MTG Arena log carry the Arena card id (grpId) and no name.</summary>
+public sealed record ResolveRow(int Line, string Name, int Quantity, string? Set, string? Number, string? ScryfallId, int Finish, int? ArenaId = null);
 
 public sealed record ResolveRequest(IReadOnlyList<ResolveRow> Rows);
 

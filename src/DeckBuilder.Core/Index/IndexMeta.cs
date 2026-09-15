@@ -53,6 +53,8 @@ public sealed class IndexManifest
     public IndexFileInfo Cards { get; set; } = new();
     public IndexFileInfo Meta { get; set; } = new();
     public IndexFileInfo PrintingIds { get; set; } = new();
+    /// <summary>MTG Arena card ids → card index (arena-ids.bin); an empty path in indexes built before it existed.</summary>
+    public IndexFileInfo ArenaIds { get; set; } = new();
     /// <summary>Set codes that have a printing shard under &lt;version&gt;/printings/.</summary>
     public string[] Sets { get; set; } = [];
 }

@@ -55,13 +55,19 @@ public sealed record ResolveResponse(
 [JsonSerializable(typeof(DeckDto))]
 [JsonSerializable(typeof(ArenaParseResponse))]
 [JsonSerializable(typeof(IReadOnlyList<CollectionSummary>))]
+[JsonSerializable(typeof(CollectionSummary))]
 [JsonSerializable(typeof(CollectionDetail))]
 [JsonSerializable(typeof(CollectionCardDto))]
 [JsonSerializable(typeof(SaveCollectionRequest))]
 [JsonSerializable(typeof(ImportRequest))]
 [JsonSerializable(typeof(ImportResult))]
-[JsonSerializable(typeof(SetCardRequest))]
+[JsonSerializable(typeof(AddCardRequest))]
+[JsonSerializable(typeof(SetQuantityRequest))]
+[JsonSerializable(typeof(MoveCardRequest))]
+[JsonSerializable(typeof(CardChangeResult))]
+[JsonSerializable(typeof(MoveCardResult))]
 [JsonSerializable(typeof(CardSearchResult))]
+[JsonSerializable(typeof(FindCardsResult))]
 public partial class ContractsJsonContext : JsonSerializerContext
 {
 }

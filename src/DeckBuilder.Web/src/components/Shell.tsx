@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { signIn, signOut } from '../actions';
 import { useT } from '../i18n';
 import { useAppState } from '../store';
@@ -9,10 +9,13 @@ import Toast from './Toast';
 
 function NavButtons() {
   const t = useT();
+  const { pathname } = useLocation();
   const cls = ({ isActive }: { isActive: boolean }) => `navbtn${isActive ? ' active' : ''}`;
+  // A collection's page lives under /collections, the list itself at /.
+  const collectionsCls = ({ isActive }: { isActive: boolean }) => cls({ isActive: isActive || pathname.startsWith('/collections/') });
   return (
     <>
-      <NavLink to="/" end className={cls}>
+      <NavLink to="/" end className={collectionsCls}>
         <Icon name="collection" />
         <span>{t('nav.collection')}</span>
       </NavLink>

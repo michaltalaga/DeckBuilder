@@ -1,5 +1,6 @@
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import { setScope } from '../actions';
+import { refreshAnalysisIfStale, setScope } from '../actions';
 import ColorPips from '../components/ColorPips';
 import DeckSummaryCard from '../components/DeckSummaryCard';
 import { Alert, Paper, Progress } from '../components/Ui';
@@ -13,9 +14,16 @@ function ScopeBar() {
   if (!s.user || !s.collections || s.collections.length === 0) return null;
   const selected = new Set(scopeIds(s));
   const all = s.scope === 'all';
+  const owned = s.collections.filter((c) => c.kind !== 'wishlist').map((c) => c.id);
   function toggle(id: string) {
+    // While "all" is on, every chip looks unselected: a tap picks just that collection.
+    if (all) {
+      void setScope([id]);
+      return;
+    }
     const next = selected.has(id) ? [...selected].filter((x) => x !== id) : [...selected, id];
-    void setScope(next.length === s.collections!.length ? 'all' : next);
+    const everyOwned = next.length === owned.length && owned.every((x) => next.includes(x));
+    void setScope(everyOwned || next.length === 0 ? 'all' : next);
   }
   return (
     <div className="scope mb-3">
@@ -50,6 +58,10 @@ export default function DecksPage() {
   const t = useT();
   const navigate = useNavigate();
   const hasCollections = s.user !== null && (s.collections?.length ?? 0) > 0;
+
+  useEffect(() => {
+    void refreshAnalysisIfStale();
+  }, []);
 
   if (!hasCollection(s) || !s.analysis) {
     return (

@@ -1,9 +1,11 @@
 using DeckBuilder.Core.Index;
+using DeckBuilder.Core.Matching;
+using DeckBuilder.Core.Model;
 using DeckBuilder.DataBuild.Build;
 
 namespace DeckBuilder.Api.Engine;
 
-/// <summary>Loads the card index once at startup and keeps it in memory for lookups. The deck engine itself runs in the browser.</summary>
+/// <summary>Loads the card index once at startup and keeps it in memory for matching, card search and the deck engine.</summary>
 public sealed class IndexHost : IHostedService
 {
     private readonly IConfiguration _configuration;
@@ -27,41 +29,53 @@ public sealed class IndexHost : IHostedService
     public string? Error { get; private set; }
 
     private string[] _searchKeys = [];
-    private string[] _searchNames = [];
+    private Card[] _searchCards = [];
 
     public bool IsReady => Index is not null && Document is not null && Lookup is not null && Manifest is not null;
 
-    /// <summary>Card names starting with the query (letters and digits only, case-insensitive), in name order.</summary>
-    public IReadOnlyList<string> SearchNames(string query, int limit)
+    /// <summary>
+    /// Cards by name for a search box, letters and digits only and case-insensitive: the exact name first, then names that
+    /// start with the query or have a word starting with it ("bolt" finds Lightning Bolt), then names containing it;
+    /// the most played cards (EDHREC rank) first within each group.
+    /// </summary>
+    public IReadOnlyList<Card> SearchCards(string query, int limit)
     {
-        var key = DeckBuilder.Core.Matching.NameKey.Normalize(query);
+        var key = NameKey.Normalize(query);
         if (key.Length == 0 || limit <= 0) return [];
-        var keys = _searchKeys;
-        var lo = 0;
-        var hi = keys.Length;
-        while (lo < hi)
+        var wordStart = " " + key;
+        var exact = new List<Card>();
+        var starts = new List<Card>();
+        var inside = new List<Card>();
+        // One pass over some 30k short keys: about a millisecond.
+        for (var i = 0; i < _searchKeys.Length; i++)
         {
-            var mid = (lo + hi) / 2;
-            if (string.CompareOrdinal(keys[mid], key) < 0) lo = mid + 1;
-            else hi = mid;
+            var candidate = _searchKeys[i];
+            if (candidate == key) exact.Add(_searchCards[i]);
+            else if (candidate.StartsWith(key, StringComparison.Ordinal) || candidate.Contains(wordStart, StringComparison.Ordinal)) starts.Add(_searchCards[i]);
+            else if (candidate.Contains(key, StringComparison.Ordinal)) inside.Add(_searchCards[i]);
         }
-        var result = new List<string>(limit);
-        for (var i = lo; i < keys.Length && result.Count < limit && keys[i].StartsWith(key, StringComparison.Ordinal); i++)
-            result.Add(_searchNames[i]);
-        return result;
+        return exact.Concat(ByPopularity(starts)).Concat(ByPopularity(inside)).Take(limit).ToList();
+
+        static IEnumerable<Card> ByPopularity(List<Card> cards) => cards.OrderBy(c => c.PopularityKey).ThenBy(c => c.Name, StringComparer.Ordinal);
+    }
+
+    /// <summary>The card with exactly this canonical name, or null (unknown name, or no index loaded).</summary>
+    public Card? FindCard(string name)
+    {
+        if (Index is null) return null;
+        foreach (var card in Index.FindByName(NameKey.Normalize(name)))
+            if (string.Equals(card.Name, name, StringComparison.Ordinal)) return card;
+        return null;
     }
 
     private void BuildSearch(CardIndex index)
     {
         var entries = index.Cards
-            .Select(c => c.Name)
-            .Distinct(StringComparer.Ordinal)
-            .Select(n => (Key: DeckBuilder.Core.Matching.NameKey.Normalize(n), Name: n))
-            .OrderBy(e => e.Key, StringComparer.Ordinal)
-            .ThenBy(e => e.Name, StringComparer.Ordinal)
+            .DistinctBy(c => c.Name, StringComparer.Ordinal)
+            .Select(c => (Key: NameKey.Normalize(c.Name), Card: c))
             .ToArray();
         _searchKeys = entries.Select(e => e.Key).ToArray();
-        _searchNames = entries.Select(e => e.Name).ToArray();
+        _searchCards = entries.Select(e => e.Card).ToArray();
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)

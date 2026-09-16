@@ -26,11 +26,24 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
     private static HttpRequestMessage Json<T>(HttpMethod method, string path, T body, JsonTypeInfo<T> typeInfo)
         => new(method, path) { Content = JsonContent.Create(body, typeInfo) };
 
-    private static async Task<CollectionDetail> CreateAsync(HttpClient client, string name, string? kind = null)
+    private static async Task<CollectionSummary> CreateAsync(HttpClient client, string name, string? kind = null)
     {
         using var response = await client.SendAsync(Json(HttpMethod.Post, "/api/collections", new SaveCollectionRequest(name, kind), ContractsJsonContext.Default.SaveCollectionRequest));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CollectionDetail))!;
+        return (await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CollectionSummary))!;
+    }
+
+    private static async Task<CollectionDetail> ImportAsync(HttpClient client, Guid id, string text, string? mode = null)
+    {
+        using var response = await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{id}/import", new ImportRequest(text, null, mode), ContractsJsonContext.Default.ImportRequest));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ImportResult))!.Collection;
+    }
+
+    private static async Task<CardChangeResult> ChangeAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CardChangeResult))!;
     }
 
     [Fact]
@@ -40,6 +53,9 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         client.DefaultRequestHeaders.Add("X-Requested-With", "XMLHttpRequest");
         using var list = await client.GetAsync("/api/collections");
         Assert.Equal(HttpStatusCode.Unauthorized, list.StatusCode);
+
+        using var find = await client.GetAsync("/api/collections/find?q=bolt");
+        Assert.Equal(HttpStatusCode.Unauthorized, find.StatusCode);
 
         using var analyze = await client.SendAsync(Json(HttpMethod.Post, "/api/decks/analyze",
             new AnalyzeRequest(null, null, null, "en", 0, [Guid.NewGuid()]), ContractsJsonContext.Default.AnalyzeRequest));
@@ -53,10 +69,14 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         var created = await CreateAsync(client, "  Angels  ", "deck");
         Assert.Equal("Angels", created.Name);
         Assert.Equal("deck", created.Kind);
-        Assert.Empty(created.Cards);
+        Assert.Equal(0, created.CardCount);
 
         var list = await client.GetFromJsonAsync("/api/collections", ContractsJsonContext.Default.IReadOnlyListCollectionSummary);
-        Assert.Contains(list!, c => c.Id == created.Id && c.CardCount == 0);
+        var listed = Assert.Single(list!, c => c.Id == created.Id);
+        Assert.Equal(0, listed.CardCount);
+        // Read back from SQLite as UTC, like the value the create call returned.
+        Assert.Equal(DateTimeKind.Utc, listed.UpdatedAt.Kind);
+        Assert.Equal(created.UpdatedAt, listed.UpdatedAt);
 
         // Import: matched cards are stored by canonical name, unmatched rows are only reported.
         using var import = await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{created.Id}/import",
@@ -67,44 +87,64 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         Assert.Equal(6, imported.Collection.CopyCount);
         Assert.Single(imported.Report.Fuzzy);
         Assert.Single(imported.Report.Unmatched);
+
+        // Every card carries what the collection views filter and sort on.
         var blade = Assert.Single(imported.Collection.Cards, c => c.Name == "Doom Blade");
         Assert.Equal(2, blade.Quantity);
+        Assert.Equal("{1}{B}", blade.ManaCost);
+        Assert.Equal("Instant", blade.TypeLine);
+        Assert.Equal("B", blade.Colors);
+        Assert.Equal(2, blade.ManaValue);
+        Assert.Equal("instant", blade.Group);
         Assert.StartsWith("https://cards.scryfall.io/small/front/", blade.Image);
+        Assert.StartsWith("https://cards.scryfall.io/normal/front/", blade.ImageLarge);
+        Assert.Null(blade.ImageBack);
 
         // Merge adds copies; replace starts over.
-        using var merge = await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{created.Id}/import",
-            new ImportRequest("1 Lightning Bolt\n1 Viscera Seer\n", null, "merge"), ContractsJsonContext.Default.ImportRequest));
-        var merged = (await merge.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ImportResult))!;
-        Assert.Equal(3, merged.Collection.CardCount);
-        Assert.Equal(5, merged.Collection.Cards.Single(c => c.Name == "Lightning Bolt").Quantity);
+        var merged = await ImportAsync(client, created.Id, "1 Lightning Bolt\n1 Viscera Seer\n", "merge");
+        Assert.Equal(3, merged.CardCount);
+        Assert.Equal(5, merged.Cards.Single(c => c.Name == "Lightning Bolt").Quantity);
+        Assert.Equal("creature", merged.Cards.Single(c => c.Name == "Viscera Seer").Group);
 
-        using var replace = await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{created.Id}/import",
-            new ImportRequest("3 Viscera Seer\n", null, "replace"), ContractsJsonContext.Default.ImportRequest));
-        var replaced = (await replace.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ImportResult))!;
-        Assert.Equal("Viscera Seer", Assert.Single(replaced.Collection.Cards).Name);
-        Assert.Equal(3, replaced.Collection.CopyCount);
+        var replaced = await ImportAsync(client, created.Id, "3 Viscera Seer\n", "replace");
+        Assert.Equal("Viscera Seer", Assert.Single(replaced.Cards).Name);
+        Assert.Equal(3, replaced.CopyCount);
 
-        // Cards by hand: exact and fuzzy names, zero removes, unknown names are refused.
-        using var set = await client.SendAsync(Json(HttpMethod.Put, $"/api/collections/{created.Id}/cards", new SetCardRequest("blood artst", 2), ContractsJsonContext.Default.SetCardRequest));
-        Assert.Equal(HttpStatusCode.OK, set.StatusCode);
-        var card = (await set.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CollectionCardDto))!;
-        Assert.Equal("Blood Artist", card.Name);
-        Assert.Equal(2, card.Quantity);
+        // Cards by hand: names are matched exactly or by a close spelling, and adding again adds copies.
+        var added = await ChangeAsync(await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{created.Id}/cards", new AddCardRequest("blood artst", 2), ContractsJsonContext.Default.AddCardRequest)));
+        Assert.Equal("Blood Artist", added.Card!.Name);
+        Assert.Equal(2, added.Card.Quantity);
+        Assert.Equal(2, added.Collection.CardCount);
+        Assert.Equal(5, added.Collection.CopyCount);
 
-        using var unknown = await client.SendAsync(Json(HttpMethod.Put, $"/api/collections/{created.Id}/cards", new SetCardRequest("Not A Real Card Name", 1), ContractsJsonContext.Default.SetCardRequest));
+        var again = await ChangeAsync(await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{created.Id}/cards", new AddCardRequest("Blood Artist", 1), ContractsJsonContext.Default.AddCardRequest)));
+        Assert.Equal(added.Card.Id, again.Card!.Id);
+        Assert.Equal(3, again.Card.Quantity);
+
+        using var unknown = await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{created.Id}/cards", new AddCardRequest("Not A Real Card Name", 1), ContractsJsonContext.Default.AddCardRequest));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, unknown.StatusCode);
 
-        using var removeByZero = await client.SendAsync(Json(HttpMethod.Put, $"/api/collections/{created.Id}/cards", new SetCardRequest("Blood Artist", 0), ContractsJsonContext.Default.SetCardRequest));
-        Assert.Equal(HttpStatusCode.NoContent, removeByZero.StatusCode);
+        // Set copies of a card; zero removes it, and so does DELETE.
+        var set = await ChangeAsync(await client.SendAsync(Json(HttpMethod.Put, $"/api/collections/{created.Id}/cards/{again.Card.Id}", new SetQuantityRequest(7), ContractsJsonContext.Default.SetQuantityRequest)));
+        Assert.Equal(7, set.Card!.Quantity);
+        Assert.Equal(10, set.Collection.CopyCount);
+
+        var zero = await ChangeAsync(await client.SendAsync(Json(HttpMethod.Put, $"/api/collections/{created.Id}/cards/{again.Card.Id}", new SetQuantityRequest(0), ContractsJsonContext.Default.SetQuantityRequest)));
+        Assert.Null(zero.Card);
+        Assert.Equal(1, zero.Collection.CardCount);
+
+        using var missing = await client.SendAsync(Json(HttpMethod.Put, $"/api/collections/{created.Id}/cards/{again.Card.Id}", new SetQuantityRequest(1), ContractsJsonContext.Default.SetQuantityRequest));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
 
         var detail = (await client.GetFromJsonAsync($"/api/collections/{created.Id}", ContractsJsonContext.Default.CollectionDetail))!;
         var seer = Assert.Single(detail.Cards);
-        using var remove = await client.DeleteAsync($"/api/collections/{created.Id}/cards/{seer.Id}");
-        Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+        var removed = await ChangeAsync(await client.DeleteAsync($"/api/collections/{created.Id}/cards/{seer.Id}"));
+        Assert.Null(removed.Card);
+        Assert.Equal(0, removed.Collection.CopyCount);
 
         // Rename, then delete.
         using var rename = await client.SendAsync(Json(HttpMethod.Put, $"/api/collections/{created.Id}", new SaveCollectionRequest("Angels v2", "binder"), ContractsJsonContext.Default.SaveCollectionRequest));
-        var renamed = (await rename.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CollectionDetail))!;
+        var renamed = (await rename.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CollectionSummary))!;
         Assert.Equal("Angels v2", renamed.Name);
         Assert.Equal("binder", renamed.Kind);
 
@@ -115,13 +155,65 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
     }
 
     [Fact]
+    public async Task MoveCopiesBetweenCollections()
+    {
+        using var client = await SignedInAsync();
+        var binder = await CreateAsync(client, "Move binder");
+        var deck = await CreateAsync(client, "Move deck", "deck");
+        var bolt = (await ImportAsync(client, binder.Id, "4 Lightning Bolt\n")).Cards.Single();
+        await ImportAsync(client, deck.Id, "1 Lightning Bolt\n");
+
+        using var move = await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{binder.Id}/cards/{bolt.Id}/move", new MoveCardRequest(deck.Id, 3), ContractsJsonContext.Default.MoveCardRequest));
+        Assert.Equal(HttpStatusCode.OK, move.StatusCode);
+        var moved = (await move.Content.ReadFromJsonAsync(ContractsJsonContext.Default.MoveCardResult))!;
+        Assert.Equal(1, moved.From.Card!.Quantity);
+        Assert.Equal(1, moved.From.Collection.CopyCount);
+        Assert.Equal(4, moved.To.Card!.Quantity);
+        Assert.Equal(4, moved.To.Collection.CopyCount);
+
+        // Asking for more copies than are left moves what is there; the card then leaves the source.
+        using var rest = await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{binder.Id}/cards/{bolt.Id}/move", new MoveCardRequest(deck.Id, 9), ContractsJsonContext.Default.MoveCardRequest));
+        var last = (await rest.Content.ReadFromJsonAsync(ContractsJsonContext.Default.MoveCardResult))!;
+        Assert.Null(last.From.Card);
+        Assert.Equal(0, last.From.Collection.CardCount);
+        Assert.Equal(5, last.To.Card!.Quantity);
+
+        var target = (await client.GetFromJsonAsync($"/api/collections/{deck.Id}", ContractsJsonContext.Default.CollectionDetail))!;
+        var landed = Assert.Single(target.Cards);
+        using var same = await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{deck.Id}/cards/{landed.Id}/move", new MoveCardRequest(deck.Id, 1), ContractsJsonContext.Default.MoveCardRequest));
+        Assert.Equal(HttpStatusCode.BadRequest, same.StatusCode);
+        using var nowhere = await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{deck.Id}/cards/{landed.Id}/move", new MoveCardRequest(Guid.NewGuid(), 1), ContractsJsonContext.Default.MoveCardRequest));
+        Assert.Equal(HttpStatusCode.NotFound, nowhere.StatusCode);
+    }
+
+    [Fact]
+    public async Task FindCardsAcrossCollections()
+    {
+        using var client = await SignedInAsync();
+        var binder = await CreateAsync(client, "Find binder");
+        var deck = await CreateAsync(client, "Find deck", "deck");
+        await ImportAsync(client, binder.Id, "2 Lightning Bolt\n1 Doom Blade\n");
+        await ImportAsync(client, deck.Id, "3 Lightning Bolt\n");
+
+        var found = (await client.GetFromJsonAsync("/api/collections/find?q=BOLT", ContractsJsonContext.Default.FindCardsResult))!;
+        var bolt = Assert.Single(found.Cards, c => c.Name == "Lightning Bolt");
+        Assert.True(bolt.Quantity >= 5);
+        Assert.Contains(bolt.Places, p => p.CollectionId == binder.Id && p.Quantity == 2);
+        Assert.Contains(bolt.Places, p => p.CollectionId == deck.Id && p.Quantity == 3 && p.Kind == "deck");
+        Assert.DoesNotContain(found.Cards, c => c.Name == "Doom Blade");
+
+        var tooShort = (await client.GetFromJsonAsync("/api/collections/find?q=b", ContractsJsonContext.Default.FindCardsResult))!;
+        Assert.Empty(tooShort.Cards);
+    }
+
+    [Fact]
     public async Task AnalysisAddsUpTheChosenCollections()
     {
         using var client = await SignedInAsync();
         var binder = await CreateAsync(client, "Binder");
         var deck = await CreateAsync(client, "Bolts", "deck");
-        using (await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{binder.Id}/import", new ImportRequest("2 Lightning Bolt\n1 Doom Blade\n", null, null), ContractsJsonContext.Default.ImportRequest))) { }
-        using (await client.SendAsync(Json(HttpMethod.Post, $"/api/collections/{deck.Id}/import", new ImportRequest("3 Lightning Bolt\n", null, null), ContractsJsonContext.Default.ImportRequest))) { }
+        await ImportAsync(client, binder.Id, "2 Lightning Bolt\n1 Doom Blade\n");
+        await ImportAsync(client, deck.Id, "3 Lightning Bolt\n");
 
         using var response = await client.SendAsync(Json(HttpMethod.Post, "/api/decks/analyze",
             new AnalyzeRequest(null, null, null, "en", 0, [binder.Id, deck.Id]), ContractsJsonContext.Default.AnalyzeRequest));
@@ -146,13 +238,27 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
     }
 
     [Fact]
-    public async Task CardSearchFindsNamesByPrefix()
+    public async Task CardSearchFindsNamesByWordAndInside()
     {
         using var client = _factory.CreateClient();
         var result = await client.GetFromJsonAsync("/api/cards/search?q=light&limit=5", ContractsJsonContext.Default.CardSearchResult);
-        Assert.NotNull(result);
-        Assert.Contains("Lightning Bolt", result.Names);
+        var bolt = Assert.Single(result!.Cards, c => c.Name == "Lightning Bolt");
+        Assert.Equal("{R}", bolt.ManaCost);
+        Assert.Equal("Instant", bolt.TypeLine);
+        Assert.StartsWith("https://cards.scryfall.io/small/front/", bolt.Image);
+
+        var byWord = await client.GetFromJsonAsync("/api/cards/search?q=bolt", ContractsJsonContext.Default.CardSearchResult);
+        Assert.Contains(byWord!.Cards, c => c.Name == "Lightning Bolt");
+
+        // The exact name comes first.
+        var exact = await client.GetFromJsonAsync("/api/cards/search?q=lightning%20bolt", ContractsJsonContext.Default.CardSearchResult);
+        Assert.Equal("Lightning Bolt", exact!.Cards[0].Name);
+
+        // "ist" is inside Blood Artist, not at the start of a word.
+        var inside = await client.GetFromJsonAsync("/api/cards/search?q=ist", ContractsJsonContext.Default.CardSearchResult);
+        Assert.Contains(inside!.Cards, c => c.Name == "Blood Artist");
+
         var none = await client.GetFromJsonAsync("/api/cards/search?q=zzzz", ContractsJsonContext.Default.CardSearchResult);
-        Assert.Empty(none!.Names);
+        Assert.Empty(none!.Cards);
     }
 }

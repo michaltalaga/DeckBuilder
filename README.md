@@ -24,10 +24,14 @@ pull from your pile.
   migrations).
 - **Collections are piles of cards.** A signed-in user keeps any number of collections (a built
   deck, a binder, a trade box, a wishlist), imports into each one (export files, pasted lists,
-  Arena logs; replace or add), edits cards by name, and builds decks from all of them or a chosen
-  subset. A physical copy lives in exactly one collection, so a card in two collections counts
-  twice. Cards are stored by canonical name and quantity. Anonymous visitors get the same analysis
-  from a paste without saving anything.
+  Arena logs; add to the cards or replace them), adds cards by name, browses them as a list or as
+  card images with search, color and type filters and sorting, changes copies, moves copies to
+  another collection, exports a collection as a list or CSV, and builds decks from all collections
+  or a chosen subset. A physical copy lives in exactly one collection, so a card in two collections
+  counts twice; "all collections" leaves wishlists out. Cards are stored by canonical name and
+  quantity. Editing a collection does not re-run the deck engine: the Decks page does, once, when a
+  collection in scope changed. Anonymous visitors get the same analysis from a paste without saving
+  anything.
 - **The card index is built offline** by `deckbuilder data build` from Scryfall bulk data: one
   canonical printing per playable card, tags from the rules in `config/tags.yaml` merged with
   Scryfall Tagger community tags, per-set printing shards for exact-printing matches, and the
@@ -114,10 +118,13 @@ dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts
 | `POST /api/decks/analyze` | `{ text, provider?, format?, lang?, eager? }` or `{ collectionIds, … }` → match report, ranked archetypes, built decks |
 | `POST /api/decks/build` | same source plus `unitId` → one deck outside the eager set |
 | `POST /api/arena/parse` | multipart upload of Player.log files → compact Arena JSON |
-| `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/{id}` | The signed-in user's collections (name, kind, counts, cards) |
+| `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/{id}` | The signed-in user's collections (name, kind, counts; `GET {id}` also the cards with mana cost, type, colors and images) |
 | `POST /api/collections/{id}/import` | `{ text, provider?, mode: replace\|merge }` → report plus the updated collection |
-| `PUT /api/collections/{id}/cards`, `DELETE …/cards/{cardId}` | Set copies of a card by name (0 removes), remove a card |
-| `GET /api/cards/search?q=` | Card names starting with the query, for the add-by-name box |
+| `POST /api/collections/{id}/cards` | `{ name, quantity }` → adds copies of a card found by name |
+| `PUT/DELETE /api/collections/{id}/cards/{cardId}` | `{ quantity }` sets copies (0 removes); DELETE removes; both return the card and the new counts |
+| `POST /api/collections/{id}/cards/{cardId}/move` | `{ targetId, quantity }` → moves copies to another collection |
+| `GET /api/collections/find?q=` | Which collections hold cards whose name contains the query |
+| `GET /api/cards/search?q=` | Cards by name (exact name, then name or word starting with the query, then containing it; most played first), for the add-cards search |
 | `POST /api/cards/resolve` | Lookup only: rows in, the matching cards as an index slice out |
 | `GET /api/meta` | Tags, rules, archetypes and engine settings of the loaded index |
 | `GET /api/me`, `/auth/login/google`, `POST /auth/logout` | Account |

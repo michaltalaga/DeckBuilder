@@ -10,6 +10,7 @@ namespace DeckBuilder.Api.Engine;
 public static class CollectionEndpoints
 {
     public const int MaxNameLength = 100;
+    public const int MaxCardNameLength = 200;
     public const int MaxSearchResults = 25;
 
     public static IEndpointRouteBuilder MapCollectionEndpoints(this IEndpointRouteBuilder app)
@@ -27,7 +28,16 @@ public static class CollectionEndpoints
             if (await service.CountAsync(userId, ct) >= CollectionsService.MaxCollectionsPerUser)
                 return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: $"At most {CollectionsService.MaxCollectionsPerUser} collections per account.");
             var created = await service.CreateAsync(userId, request.Name.Trim(), Kind(request.Kind), ct);
-            return Results.Json(created, ContractsJsonContext.Default.CollectionDetail, statusCode: StatusCodes.Status201Created);
+            return Results.Json(created, ContractsJsonContext.Default.CollectionSummary, statusCode: StatusCodes.Status201Created);
+        });
+
+        // Which collections hold cards whose name contains the query ("where are my Lightning Bolts?").
+        group.MapGet("/find", async (string? q, ClaimsPrincipal user, CollectionsService service, CancellationToken ct) =>
+        {
+            var query = (q ?? "").Trim();
+            if (query.Length > MaxCardNameLength) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "q is too long.");
+            IReadOnlyList<OwnedCardDto> cards = query.Length < 2 ? [] : await service.FindCardsAsync(UserId(user), query, ct);
+            return Results.Json(new FindCardsResult(cards), ContractsJsonContext.Default.FindCardsResult);
         });
 
         group.MapGet("/{id:guid}", async (Guid id, ClaimsPrincipal user, CollectionsService service, CancellationToken ct) =>
@@ -39,8 +49,8 @@ public static class CollectionEndpoints
         group.MapPut("/{id:guid}", async (Guid id, SaveCollectionRequest request, ClaimsPrincipal user, CollectionsService service, CancellationToken ct) =>
         {
             if (Validate(request) is { } invalid) return invalid;
-            var detail = await service.UpdateAsync(UserId(user), id, request.Name.Trim(), Kind(request.Kind), ct);
-            return detail is null ? Results.NotFound() : Results.Json(detail, ContractsJsonContext.Default.CollectionDetail);
+            var summary = await service.UpdateAsync(UserId(user), id, request.Name.Trim(), Kind(request.Kind), ct);
+            return summary is null ? Results.NotFound() : Results.Json(summary, ContractsJsonContext.Default.CollectionSummary);
         });
 
         group.MapDelete("/{id:guid}", async (Guid id, ClaimsPrincipal user, CollectionsService service, CancellationToken ct)
@@ -59,25 +69,35 @@ public static class CollectionEndpoints
             return result is null ? Results.NotFound() : Results.Json(result, ContractsJsonContext.Default.ImportResult);
         });
 
-        group.MapPut("/{id:guid}/cards", async (Guid id, SetCardRequest request, ClaimsPrincipal user, CollectionsService service, IndexHost host, CancellationToken ct) =>
+        // Cards by hand: add copies by name, set or remove copies of a card, move copies to another collection.
+        group.MapPost("/{id:guid}/cards", async (Guid id, AddCardRequest request, ClaimsPrincipal user, CollectionsService service, IndexHost host, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
-            if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Length > 200) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "name is required.");
-            var outcome = await service.SetCardAsync(UserId(user), id, request.Name.Trim(), Math.Clamp(request.Quantity, 0, 9999), ct);
-            if (!outcome.CollectionFound) return Results.NotFound();
-            if (!outcome.CardKnown) return Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "unknown-card");
-            return outcome.Card is null ? Results.NoContent() : Results.Json(outcome.Card, ContractsJsonContext.Default.CollectionCardDto);
+            if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Length > MaxCardNameLength) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "name is required.");
+            return Outcome(await service.AddCardAsync(UserId(user), id, request.Name.Trim(), Math.Clamp(request.Quantity, 1, CollectionsService.MaxCopies), ct));
         });
 
-        group.MapDelete("/{id:guid}/cards/{cardId:int}", async (Guid id, int cardId, ClaimsPrincipal user, CollectionsService service, CancellationToken ct)
-            => await service.RemoveCardAsync(UserId(user), id, cardId, ct) ? Results.NoContent() : Results.NotFound());
+        group.MapPut("/{id:guid}/cards/{cardId:int}", async (Guid id, int cardId, SetQuantityRequest request, ClaimsPrincipal user, CollectionsService service, CancellationToken ct)
+            => Outcome(await service.SetQuantityAsync(UserId(user), id, cardId, Math.Clamp(request.Quantity, 0, CollectionsService.MaxCopies), ct)));
 
-        // Card names starting with the query, for the add-by-hand box. Public: the index is public data.
+        group.MapDelete("/{id:guid}/cards/{cardId:int}", async (Guid id, int cardId, ClaimsPrincipal user, CollectionsService service, CancellationToken ct)
+            => Outcome(await service.SetQuantityAsync(UserId(user), id, cardId, 0, ct)));
+
+        group.MapPost("/{id:guid}/cards/{cardId:int}/move", async (Guid id, int cardId, MoveCardRequest request, ClaimsPrincipal user, CollectionsService service, CancellationToken ct) =>
+        {
+            if (request.TargetId == id) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Pick another collection to move the cards to.");
+            var result = await service.MoveCardAsync(UserId(user), id, cardId, request.TargetId, Math.Clamp(request.Quantity, 1, CollectionsService.MaxCopies), ct);
+            return result is null ? Results.NotFound() : Results.Json(result, ContractsJsonContext.Default.MoveCardResult);
+        });
+
+        // Cards of the index by name, for the add-by-hand search. Public: the index is public data.
         app.MapGet("/api/cards/search", (string? q, int? limit, IndexHost host) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
-            var names = host.SearchNames(q ?? "", Math.Clamp(limit ?? 10, 1, MaxSearchResults));
-            return Results.Json(new CardSearchResult(names), ContractsJsonContext.Default.CardSearchResult);
+            var cards = host.SearchCards(q ?? "", Math.Clamp(limit ?? 10, 1, MaxSearchResults))
+                .Select(c => new CardHitDto(c.Name, c.ManaCostText, c.TypeLine, CardImages.UrlFor(c.CanonicalPrintingId)))
+                .ToList();
+            return Results.Json(new CardSearchResult(cards), ContractsJsonContext.Default.CardSearchResult);
         });
 
         return app;
@@ -96,4 +116,11 @@ public static class CollectionEndpoints
     }
 
     private static string Kind(string? kind) => kind ?? CollectionKinds.Binder;
+
+    private static IResult Outcome(CardChangeOutcome outcome) => outcome.Status switch
+    {
+        CardChangeStatus.NotFound => Results.NotFound(),
+        CardChangeStatus.UnknownCard => Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "unknown-card"),
+        _ => Results.Json(outcome.Result!, ContractsJsonContext.Default.CardChangeResult),
+    };
 }

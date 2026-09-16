@@ -3,13 +3,17 @@ import type {
   AnalyzeResponse,
   ArenaParseResponse,
   BuildRequest,
+  CardChangeResult,
+  CardHit,
   CardSearchResult,
-  CollectionCard,
   CollectionDetail,
   CollectionSummary,
   DeckDto,
+  FindCardsResult,
   ImportMode,
   ImportResult,
+  MoveCardResult,
+  OwnedCard,
   StatusDto,
   UserInfo,
 } from './types';
@@ -113,8 +117,8 @@ export function listCollections(): Promise<CollectionSummary[]> {
   return getJson<CollectionSummary[]>('/api/collections');
 }
 
-export function createCollection(name: string, kind: string): Promise<CollectionDetail> {
-  return send<CollectionDetail>('POST', '/api/collections', { name, kind });
+export function createCollection(name: string, kind: string): Promise<CollectionSummary> {
+  return send<CollectionSummary>('POST', '/api/collections', { name, kind });
 }
 
 export async function getCollection(id: string): Promise<CollectionDetail | null> {
@@ -126,8 +130,8 @@ export async function getCollection(id: string): Promise<CollectionDetail | null
   }
 }
 
-export function updateCollection(id: string, name: string, kind: string): Promise<CollectionDetail> {
-  return send<CollectionDetail>('PUT', `/api/collections/${encodeURIComponent(id)}`, { name, kind });
+export function updateCollection(id: string, name: string, kind: string): Promise<CollectionSummary> {
+  return send<CollectionSummary>('PUT', `/api/collections/${encodeURIComponent(id)}`, { name, kind });
 }
 
 export function deleteCollection(id: string): Promise<void> {
@@ -139,19 +143,35 @@ export function importIntoCollection(id: string, text: string, provider: string 
   return send<ImportResult>('POST', `/api/collections/${encodeURIComponent(id)}/import`, { text, provider, mode });
 }
 
-/** Null when the card was removed (quantity 0); throws ApiError('unknown-card') for names the index does not know. */
-export function setCard(id: string, name: string, quantity: number): Promise<CollectionCard | null> {
-  return send<CollectionCard | null>('PUT', `/api/collections/${encodeURIComponent(id)}/cards`, { name, quantity });
+/** Adds copies of a card by name; throws ApiError 422 ('unknown-card') for names the index does not know. */
+export function addCard(id: string, name: string, quantity: number): Promise<CardChangeResult> {
+  return send<CardChangeResult>('POST', `/api/collections/${encodeURIComponent(id)}/cards`, { name, quantity });
 }
 
-export function removeCard(id: string, cardId: number): Promise<void> {
-  return send<void>('DELETE', `/api/collections/${encodeURIComponent(id)}/cards/${cardId}`);
+/** Sets the copies of a card in the collection; 0 removes it. */
+export function setCardQuantity(id: string, cardId: number, quantity: number): Promise<CardChangeResult> {
+  return send<CardChangeResult>('PUT', `/api/collections/${encodeURIComponent(id)}/cards/${cardId}`, { quantity });
 }
 
-export async function searchCards(query: string, limit = 8): Promise<string[]> {
+export function removeCard(id: string, cardId: number): Promise<CardChangeResult> {
+  return send<CardChangeResult>('DELETE', `/api/collections/${encodeURIComponent(id)}/cards/${cardId}`);
+}
+
+export function moveCard(id: string, cardId: number, targetId: string, quantity: number): Promise<MoveCardResult> {
+  return send<MoveCardResult>('POST', `/api/collections/${encodeURIComponent(id)}/cards/${cardId}/move`, { targetId, quantity });
+}
+
+/** Where the user's cards whose name contains the query are. */
+export async function findCards(query: string): Promise<OwnedCard[]> {
+  const result = await getJson<FindCardsResult>(`/api/collections/find?q=${encodeURIComponent(query)}`);
+  return result.cards;
+}
+
+/** Cards of the index by name: starting with the query first, then by word, then containing it. */
+export async function searchCards(query: string, limit = 8): Promise<CardHit[]> {
   try {
     const result = await getJson<CardSearchResult>(`/api/cards/search?q=${encodeURIComponent(query)}&limit=${limit}`);
-    return result.names;
+    return result.cards;
   } catch {
     return [];
   }

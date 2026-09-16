@@ -7,6 +7,8 @@ export type Lang = 'en' | 'pl';
 export interface Toast {
   text: string;
   kind: 'success' | 'warning' | 'error';
+  /** A button in the toast, such as Undo. */
+  action?: { label: string; run: () => void };
 }
 
 /** What the current analysis was computed from: pasted text (quick mode) or stored collections of the signed-in user. */
@@ -93,9 +95,21 @@ export function hasCollection(s: AppState): boolean {
   return s.analysis !== null && !s.analysis.error;
 }
 
-/** Ids the current scope resolves to, in the order of the collection list. */
+/**
+ * Ids the current scope resolves to, in the order of the collection list. "All" means every collection of owned cards:
+ * wishlists hold cards the user does not have, so they count only when picked explicitly.
+ */
 export function scopeIds(s: AppState): string[] {
   if (!s.collections) return [];
-  const all = s.collections.map((c) => c.id);
-  return s.scope === 'all' ? all : all.filter((id) => s.scope.includes(id));
+  if (s.scope === 'all') return s.collections.filter((c) => c.kind !== 'wishlist').map((c) => c.id);
+  const picked = s.scope;
+  return s.collections.filter((c) => picked.includes(c.id)).map((c) => c.id);
+}
+
+/** Identifies the content of the collections in scope: an analysis built for another stamp is out of date. */
+export function scopeStamp(s: AppState, ids: string[]): string {
+  return (s.collections ?? [])
+    .filter((c) => ids.includes(c.id))
+    .map((c) => `${c.id}:${c.updatedAt}`)
+    .join('|');
 }

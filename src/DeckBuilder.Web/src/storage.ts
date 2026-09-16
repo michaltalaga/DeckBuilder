@@ -1,4 +1,5 @@
 import { clear, del, get, set } from 'idb-keyval';
+import { clearPrefs } from './prefs';
 
 // IndexedDB key/value persistence with a no-op fallback (private mode, blocked storage).
 
@@ -61,6 +62,7 @@ export async function clearAll(): Promise<void> {
   } catch {
     // ignore
   }
+  clearPrefs();
   try {
     const names = await caches.keys();
     await Promise.all(names.filter((n) => n.includes('card-images')).map((n) => caches.delete(n)));

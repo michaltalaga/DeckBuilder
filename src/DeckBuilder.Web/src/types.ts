@@ -207,7 +207,16 @@ export interface CollectionCard {
   id: number;
   name: string;
   quantity: number;
+  manaCost: string;
+  typeLine: string;
+  /** Color identity in WUBRG order, "C" when colorless. */
+  colors: string;
+  manaValue: number;
+  /** The type the card is listed under: one of cardGroups (see collection.ts). */
+  group: string;
   image?: string | null;
+  imageLarge?: string | null;
+  imageBack?: string | null;
 }
 
 export interface CollectionDetail extends CollectionSummary {
@@ -222,6 +231,43 @@ export interface ImportResult {
   collection: CollectionDetail;
 }
 
+/** The card after a change (absent once it left the collection) and the collection's new counts. */
+export interface CardChangeResult {
+  card?: CollectionCard | null;
+  collection: CollectionSummary;
+}
+
+export interface MoveCardResult {
+  from: CardChangeResult;
+  to: CardChangeResult;
+}
+
+export interface CardHit {
+  name: string;
+  manaCost: string;
+  typeLine: string;
+  image?: string | null;
+}
+
 export interface CardSearchResult {
-  names: string[];
+  cards: CardHit[];
+}
+
+export interface CardPlace {
+  collectionId: string;
+  collectionName: string;
+  kind: string;
+  quantity: number;
+}
+
+/** A card the user owns and every collection holding copies of it. */
+export interface OwnedCard {
+  name: string;
+  image?: string | null;
+  quantity: number;
+  places: CardPlace[];
+}
+
+export interface FindCardsResult {
+  cards: OwnedCard[];
 }

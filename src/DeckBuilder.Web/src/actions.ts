@@ -1,9 +1,9 @@
 import * as api from './api';
 import { openLoginPopup } from './auth';
 import * as storage from './storage';
-import { getState, scopeIds, setState, type Lang, type Scope, type Source, type Toast } from './store';
+import { getState, scopeIds, scopeStamp, setState, type Lang, type Scope, type Source, type Toast } from './store';
 import { applyTheme, readTheme, type Theme } from './theme';
-import type { AnalyzeRequest, AnalyzeResponse, CollectionCard, CollectionDetail, DeckDto, ImportMode, ImportResult } from './types';
+import type { AnalyzeRequest, AnalyzeResponse, CardChangeResult, CollectionSummary, DeckDto, ImportMode, ImportResult, MoveCardResult } from './types';
 
 const eagerDecks = 12;
 
@@ -16,10 +16,16 @@ interface AnalysisCache {
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-export function toast(text: string, kind: Toast['kind'] = 'success'): void {
-  setState({ toast: { text, kind } });
+/** Shows a message at the bottom; one with an action (Undo) stays a little longer. */
+export function toast(text: string, kind: Toast['kind'] = 'success', action?: Toast['action']): void {
+  setState({ toast: { text, kind, action } });
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => setState({ toast: null }), 3500);
+  toastTimer = setTimeout(() => setState({ toast: null }), action ? 6000 : 3500);
+}
+
+export function dismissToast(): void {
+  if (toastTimer) clearTimeout(toastTimer);
+  setState({ toast: null });
 }
 
 /** Startup: API status, saved settings, the user's collections, and the last analysis when it is still valid. */
@@ -147,11 +153,20 @@ export async function analyzeScope(): Promise<void> {
     if (s.source?.kind === 'collections') setState({ source: null, analysis: null, decks: {} });
     return;
   }
-  const stamp = s.collections
-    .filter((c) => ids.includes(c.id))
-    .map((c) => `${c.id}:${c.updatedAt}`)
-    .join('|');
-  await runAnalysis({ kind: 'collections', ids, stamp }, { persist: false, useCache: true });
+  await runAnalysis({ kind: 'collections', ids, stamp: scopeStamp(s, ids) }, { persist: false, useCache: true });
+}
+
+/**
+ * Editing a collection does not re-run the deck engine; the decks pages call this instead, so the analysis runs once,
+ * when decks are looked at, and only when a collection in scope changed since.
+ */
+export async function refreshAnalysisIfStale(): Promise<void> {
+  const s = getState();
+  if (!s.user || !s.collections || s.analyzing || s.source?.kind === 'text') return;
+  const ids = scopeIds(s);
+  const current = s.source?.kind === 'collections' ? s.source.stamp : null;
+  if (ids.length === 0 ? current === null : current === scopeStamp(s, ids)) return;
+  await analyzeScope();
 }
 
 async function reanalyze(): Promise<void> {
@@ -247,45 +262,59 @@ export async function loadCollections(): Promise<void> {
     return;
   }
   try {
-    setState({ collections: await api.listCollections() });
+    const collections = await api.listCollections();
+    setState({ collections: collections.sort((a, b) => byName(a.name, b.name)) });
   } catch {
-    setState({ collections: [] });
+    if (getState().collections === null) setState({ collections: [] });
   }
 }
 
-/** After any change: refresh the list (counts, stamps) and re-run the analysis when it is built from collections. */
-async function afterCollectionsChanged(): Promise<void> {
-  await loadCollections();
-  const { source, user } = getState();
-  if (user && (source === null || source.kind === 'collections')) await analyzeScope();
+/** Puts a collection's new name, kind or counts into the list, so the list and the analysis stamp stay current without a reload. */
+function patchCollection(summary: CollectionSummary): void {
+  const { collections } = getState();
+  if (!collections) return;
+  const rest = collections.filter((c) => c.id !== summary.id);
+  const summaryOnly: CollectionSummary = {
+    id: summary.id,
+    name: summary.name,
+    kind: summary.kind,
+    cardCount: summary.cardCount,
+    copyCount: summary.copyCount,
+    updatedAt: summary.updatedAt,
+  };
+  setState({ collections: [...rest, summaryOnly].sort((a, b) => byName(a.name, b.name)) });
 }
 
-export async function createCollection(name: string, kind: string): Promise<CollectionDetail> {
+function byName(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { sensitivity: 'base' }) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+export async function createCollection(name: string, kind: string): Promise<CollectionSummary> {
   const created = await api.createCollection(name, kind);
-  await afterCollectionsChanged();
+  patchCollection(created);
   return created;
 }
 
-export async function saveCollection(id: string, name: string, kind: string): Promise<CollectionDetail> {
+export async function saveCollection(id: string, name: string, kind: string): Promise<CollectionSummary> {
   const saved = await api.updateCollection(id, name, kind);
-  await afterCollectionsChanged();
+  patchCollection(saved);
   return saved;
 }
 
 export async function deleteCollection(id: string): Promise<void> {
   await api.deleteCollection(id);
-  const { scope } = getState();
+  const { scope, collections } = getState();
+  if (collections) setState({ collections: collections.filter((c) => c.id !== id) });
   if (scope !== 'all') {
     const next = scope.filter((x) => x !== id);
-    setState({ scope: next });
-    await storage.setJson(storage.keys.scope, next);
+    setState({ scope: next.length > 0 ? next : 'all' });
+    await storage.setJson(storage.keys.scope, next.length > 0 ? next : 'all');
   }
-  await afterCollectionsChanged();
 }
 
 export async function importIntoCollection(id: string, text: string, provider: string | null, mode: ImportMode): Promise<ImportResult> {
   const result = await api.importIntoCollection(id, text, provider, mode);
-  await afterCollectionsChanged();
+  patchCollection(result.collection);
   return result;
 }
 
@@ -296,13 +325,21 @@ export async function importArenaIntoCollection(id: string, files: File[], mode:
   return importIntoCollection(id, parsed.text, 'arena', mode);
 }
 
-export async function setCollectionCard(id: string, name: string, quantity: number): Promise<CollectionCard | null> {
-  const card = await api.setCard(id, name, quantity);
-  await afterCollectionsChanged();
-  return card;
+export async function addCollectionCard(id: string, name: string, quantity: number): Promise<CardChangeResult> {
+  const result = await api.addCard(id, name, quantity);
+  patchCollection(result.collection);
+  return result;
 }
 
-export async function removeCollectionCard(id: string, cardId: number): Promise<void> {
-  await api.removeCard(id, cardId);
-  await afterCollectionsChanged();
+export async function setCollectionCardQuantity(id: string, cardId: number, quantity: number): Promise<CardChangeResult> {
+  const result = await api.setCardQuantity(id, cardId, quantity);
+  patchCollection(result.collection);
+  return result;
+}
+
+export async function moveCollectionCard(id: string, cardId: number, targetId: string, quantity: number): Promise<MoveCardResult> {
+  const result = await api.moveCard(id, cardId, targetId, quantity);
+  patchCollection(result.from.collection);
+  patchCollection(result.to.collection);
+  return result;
 }

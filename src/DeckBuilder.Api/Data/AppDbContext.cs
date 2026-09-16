@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace DeckBuilder.Api.Data;
 
@@ -16,6 +17,12 @@ public class AppDbContext : DbContext
     public DbSet<Collection> Collections => Set<Collection>();
 
     public DbSet<CollectionCard> CollectionCards => Set<CollectionCard>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        // SQLite keeps no time zone. Every DateTime is written as UTC, so read it back as UTC: the API then always sends "…Z".
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -55,6 +62,8 @@ public class AppDbContext : DbContext
             login.HasIndex(l => new { l.Provider, l.ProviderKey }).IsUnique();
         });
     }
+
+    private sealed class UtcDateTimeConverter() : ValueConverter<DateTime, DateTime>(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
 }
 
 public static class SqliteStorage

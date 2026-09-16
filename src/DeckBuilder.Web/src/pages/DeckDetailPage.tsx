@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { ensureDeck, toast } from '../actions';
+import { ensureDeck, refreshAnalysisIfStale, toast } from '../actions';
 import CardDialog from '../components/CardDialog';
 import CardRow from '../components/CardRow';
 import ColorPips from '../components/ColorPips';
@@ -22,6 +22,10 @@ export default function DeckDetailPage() {
   const deck = s.analysis?.decks[id] ?? s.decks[id] ?? null;
   const unit = s.analysis?.ranked.find((r) => r.id === id) ?? null;
   const buildable = unit?.passesGate === true;
+
+  useEffect(() => {
+    void refreshAnalysisIfStale();
+  }, []);
 
   useEffect(() => {
     setExportText(null);

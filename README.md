@@ -60,6 +60,7 @@ config/                    tags.yaml, oracle-tag-map.yaml, settings.yaml, archet
 src/DeckBuilder.Core       engine: model, CSV providers, Arena log parser, matching, feasibility, assembly, reporting
 src/DeckBuilder.Contracts  request/response types of the API
 src/DeckBuilder.DataBuild  Scryfall download, YAML config compiler, rule tagger, index writer/reader
+src/DeckBuilder.ArenaRecorder  `arena-recorder`: follows MTG Arena's Player.log and records everything as JSON
 src/DeckBuilder.Cli        `data build`, `card <name>`, `suggest <csv>`
 src/DeckBuilder.Api        ASP.NET Core host: analysis and lookup endpoints, Google sign-in, SQLite, serves the web app
 src/DeckBuilder.Web        React + TypeScript + Vite app (PWA); its build lands in the API's wwwroot
@@ -143,6 +144,20 @@ guard for cookie sessions.
 - `config/settings.yaml` — engine constants (feasibility weights, land count formula, coherence).
 
 Config is validated at build time; unknown tags or roles fail the build.
+
+## Recording MTG Arena games: arena-recorder
+
+`src/DeckBuilder.ArenaRecorder` is a standalone console app, the first piece of our own Arena
+tracker. It follows `Player.log` while you play and records everything in it as plain JSON files:
+every game with all of its messages (moves, game states, timers), results, inventory changes,
+decks, events and rank, all with timestamps, plus a byte-for-byte copy of the log, which Arena
+overwrites at every start.
+
+```bash
+dotnet run --project src/DeckBuilder.ArenaRecorder -c Release
+```
+
+See [its README](src/DeckBuilder.ArenaRecorder/README.md) for the options and the file formats.
 
 ## Accounts: Google sign-in
 

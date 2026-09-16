@@ -135,30 +135,28 @@ public sealed class LogWatcher(RecorderContext context, string logPath) : IDispo
     /// <summary>
     /// Records a whole log file that Arena is done with (Player-prev.log, an old copy): skips it when
     /// its session is already fully recorded, otherwise records what is missing and ends the session.
+    /// Returns whether anything was recorded.
     /// </summary>
-    public static SessionRecorder? RecordFile(RecorderContext context, string path)
+    public static bool RecordFile(RecorderContext context, string path)
     {
         using var stream = OpenShared(path);
         var identity = Identify(stream, complete: true, context);
-        if (identity is null) return null;
-        var session = OpenSession(context, identity, stream, Path.GetFullPath(path), skipIfRecorded: true);
+        if (identity is null)
+        {
+            context.Reporter.Warning($"{path} is empty.");
+            return false;
+        }
+        using var session = OpenSession(context, identity, stream, Path.GetFullPath(path), skipIfRecorded: true);
         if (session is null)
         {
             context.Reporter.Info($"Session {identity.Id}: {Path.GetFileName(path)} is already recorded.");
-            return null;
+            return false;
         }
-        try
-        {
-            CopyAll(stream, session, null, new byte[ChunkSize]);
-            session.Close(ended: true);
-            context.Reporter.Info($"Session {session.Identity.Id}: recorded {Path.GetFileName(path)}, "
-                                  + $"{Megabytes(session.ArchivedBytes)}, {session.Lines:N0} lines, {session.Events:N0} events, {session.Matches.Count} matches.");
-            return session;
-        }
-        finally
-        {
-            session.Dispose();
-        }
+        CopyAll(stream, session, null, new byte[ChunkSize]);
+        session.Close(ended: true);
+        context.Reporter.Info($"Session {session.Identity.Id}: recorded {Path.GetFileName(path)}, "
+                              + $"{Megabytes(session.ArchivedBytes)}, {session.Lines:N0} lines, {session.Events:N0} events, {session.Matches.Count} matches.");
+        return true;
     }
 
     private SessionIdentity? Identify(FileStream stream, bool complete) => Identify(stream, complete, context);

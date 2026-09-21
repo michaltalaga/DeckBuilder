@@ -209,7 +209,7 @@ public class EngineTests
     }
 
     [Fact]
-    public void ExportsBothPasteFormats()
+    public void ExportsEveryPasteFormat()
     {
         var (_, collection, engine) = Setup();
         var deck = engine.Build(engine.Score(engine.Units.First(u => u.Id == "aristocrats-B"), collection, null), null);
@@ -220,6 +220,34 @@ public class EngineTests
         Assert.Contains($"{deck.Basics[Color.B]} Swamp", moxfield);
         var total = moxfield.Split('\n', StringSplitOptions.RemoveEmptyEntries).Sum(l => int.Parse(l.Split(' ')[0]));
         Assert.Equal(60, total);
+
+        // Arena: a "Deck" section of "4 Name" lines, without sets.
+        var arena = DeckExporter.Export(deck, ExportFormat.Arena).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("Deck", arena[0]);
+        Assert.Contains("4 Viscera Seer", arena);
+        Assert.Contains($"{deck.Basics[Color.B]} Swamp", arena);
+        Assert.DoesNotContain(arena, l => l.Contains('('));
+        Assert.Equal(60, arena.Skip(1).Sum(l => int.Parse(l.Split(' ')[0])));
+    }
+
+    [Fact]
+    public void NamesMultiFaceCardsTheWayArenaDoes()
+    {
+        static FaceData Face(string name, string cost, string typeLine)
+            => new() { Name = name, ManaCost = cost, TypeLine = typeLine, OracleText = "", Power = -1, Toughness = -1, Colors = ManaCost.Parse(cost).Colors };
+        var index = Synthetic.Index(
+            Synthetic.Card("Fire // Ice", "{1}{R}", "Instant // Instant", identity: "UR", layout: Layout.Split,
+                faces: [Face("Fire", "{1}{R}", "Instant"), Face("Ice", "{1}{U}", "Instant")]),
+            Synthetic.Card("Bonecrusher Giant // Stomp", "{2}{R}", "Creature — Giant // Instant — Adventure", layout: Layout.Adventure,
+                faces: [Face("Bonecrusher Giant", "{2}{R}", "Creature — Giant"), Face("Stomp", "{1}{R}", "Instant — Adventure")]),
+            Synthetic.Card("Delver of Secrets // Insectile Aberration", "{U}", "Creature — Human Wizard // Creature — Human Insect", layout: Layout.Transform,
+                faces: [Face("Delver of Secrets", "{U}", "Creature — Human Wizard"), Face("Insectile Aberration", "", "Creature — Human Insect")]));
+        string Arena(string name) => DeckExporter.ArenaName(index.Cards.Single(c => c.Name == name));
+
+        Assert.Equal("Fire // Ice", Arena("Fire // Ice"));
+        Assert.Equal("Bonecrusher Giant", Arena("Bonecrusher Giant // Stomp"));
+        Assert.Equal("Delver of Secrets", Arena("Delver of Secrets // Insectile Aberration"));
+        Assert.Equal("Swamp", Arena("Swamp"));
     }
 }
 

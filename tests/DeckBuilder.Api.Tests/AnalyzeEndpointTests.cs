@@ -69,15 +69,13 @@ public class AnalyzeEndpointTests : IClassFixture<IndexedApiFactory>
     public async Task AnalyzeUnderstandsTheCompactArenaJson()
     {
         using var client = _factory.CreateClient();
-        var text = "{\"source\":\"mtga-log\",\"snapshot\":false,\"snapshotCards\":0,\"decks\":1,\"pools\":0,\"deckNames\":[\"Burn\"],\"cards\":{\"70001\":4,\"70004\":1}}";
+        var text = "{\"source\":\"mtga\",\"cards\":{\"70001\":4,\"70004\":1}}";
         using var message = Post("/api/decks/analyze", new AnalyzeRequest(text, null, null, "en", 0), ContractsJsonContext.Default.AnalyzeRequest);
         using var response = await client.SendAsync(message);
         var result = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.AnalyzeResponse);
         Assert.NotNull(result);
         Assert.Null(result.Error);
         Assert.Equal("arena", result.Parsed.ProviderId);
-        Assert.NotNull(result.Parsed.Arena);
-        Assert.Equal(new[] { "Burn" }, result.Parsed.Arena.DeckNames);
         Assert.Equal(1, result.Report.MatchedCards);
         Assert.Equal("Arena #70004", Assert.Single(result.Report.Unmatched).Name);
     }
@@ -93,31 +91,6 @@ public class AnalyzeEndpointTests : IClassFixture<IndexedApiFactory>
         using var unbuildable = Post("/api/decks/build", new BuildRequest("4 Lightning Bolt", null, null, "en", "aristocrats-B"), ContractsJsonContext.Default.BuildRequest);
         using var gated = await client.SendAsync(unbuildable);
         Assert.Equal(HttpStatusCode.NotFound, gated.StatusCode);
-    }
-
-    [Fact]
-    public async Task ArenaParseStreamsLogFilesAndReturnsTheCompactJson()
-    {
-        using var client = _factory.CreateClient();
-        var log = "[UnityCrossThreadLogger]==> DeckUpsertDeckV3 {\"id\":\"1\",\"request\":\"{\\\"Summary\\\":{\\\"DeckId\\\":\\\"0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b\\\",\\\"Name\\\":\\\"Burn\\\"},\\\"Deck\\\":{\\\"MainDeck\\\":[{\\\"cardId\\\":70001,\\\"quantity\\\":4},{\\\"cardId\\\":70005,\\\"quantity\\\":2}],\\\"Sideboard\\\":[]}}\"}\n";
-        using var content = new MultipartFormDataContent { { new StringContent(log), "files", "Player.log" } };
-        using var message = new HttpRequestMessage(HttpMethod.Post, "/api/arena/parse") { Content = content };
-        message.Headers.Add("X-Requested-With", "XMLHttpRequest");
-        using var response = await client.SendAsync(message);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var parsed = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ArenaParseResponse);
-        Assert.NotNull(parsed);
-        Assert.Equal(2, parsed.Cards);
-        Assert.Equal(1, parsed.Info.Decks);
-        Assert.Equal(new[] { "Burn" }, parsed.Info.DeckNames);
-        Assert.Contains("\"source\":\"mtga-log\"", parsed.Text);
-
-        // The compact JSON round-trips through the analysis as an Arena import.
-        using var analyze = Post("/api/decks/analyze", new AnalyzeRequest(parsed.Text, "arena", null, "en", 0), ContractsJsonContext.Default.AnalyzeRequest);
-        using var analyzed = await client.SendAsync(analyze);
-        var result = await analyzed.Content.ReadFromJsonAsync(ContractsJsonContext.Default.AnalyzeResponse);
-        Assert.NotNull(result);
-        Assert.Equal(2, result.Report.MatchedCards);
     }
 
     [Fact]

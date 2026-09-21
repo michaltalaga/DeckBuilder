@@ -8,7 +8,7 @@ public enum Finish
     Etched = 3,
 }
 
-/// <summary>One line of a collection export, before matching. Rows from an MTG Arena log carry the Arena card id (grpId) and no name.</summary>
+/// <summary>One line of a collection export, before matching. Rows from MTG Arena carry the Arena card id (grpId) and no name.</summary>
 public sealed record CollectionRow(
     int Line,
     string Name,

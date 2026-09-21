@@ -1,5 +1,6 @@
 import * as api from './api';
 import { openLoginPopup } from './auth';
+import type { DeckFilter } from './decks';
 import * as storage from './storage';
 import { getState, scopeIds, scopeStamp, setState, type Lang, type Scope, type Source, type Toast } from './store';
 import { applyTheme, readTheme, type Theme } from './theme';
@@ -7,7 +8,11 @@ import type { AnalyzeRequest, AnalyzeResponse, CardChangeResult, CollectionSumma
 
 const eagerDecks = 12;
 
+/** Raised when the analysis response changes shape (2: the MTG Arena export), so an older saved analysis is fetched again. */
+const analysisCacheVersion = 2;
+
 interface AnalysisCache {
+  version: number;
   source: Source;
   format: string | null;
   lang: Lang;
@@ -82,6 +87,7 @@ async function runAnalysis(source: Source, options: { persist: boolean; useCache
       const cached = await storage.getJson<AnalysisCache>(storage.keys.analysis);
       if (
         cached &&
+        cached.version === analysisCacheVersion &&
         JSON.stringify(cached.source) === JSON.stringify(source) &&
         cached.format === format &&
         cached.lang === lang &&
@@ -92,7 +98,7 @@ async function runAnalysis(source: Source, options: { persist: boolean; useCache
     }
     if (!response) {
       response = await api.analyze({ ...sourceFields(source), format, lang, eager: eagerDecks });
-      const cache: AnalysisCache = { source, format, lang, response };
+      const cache: AnalysisCache = { version: analysisCacheVersion, source, format, lang, response };
       await storage.setJson(storage.keys.analysis, cache);
     }
     if (response.error) {
@@ -118,22 +124,23 @@ export function importText(text: string, provider: string | null = null): Promis
   return runAnalysis({ kind: 'text', text, provider }, { persist: true, useCache: false });
 }
 
-/** Quick mode for Arena logs: the API extracts the compact JSON, which is then analysed like pasted text. */
-export async function importArenaFiles(files: File[]): Promise<void> {
-  if (files.length === 0) return;
+/** Quick mode for MTG Arena: the API reads the running game's collection, which is then analysed like pasted text. */
+export async function importFromArena(): Promise<void> {
   setState({ analyzing: true, importError: null, importErrorDetail: null });
   try {
-    const parsed = await api.parseArenaLogs(files);
-    if (parsed.cards === 0) {
-      setState({ importError: 'arena-empty', analysis: null, decks: {} });
-      return;
-    }
-    await runAnalysis({ kind: 'text', text: parsed.text, provider: 'arena' }, { persist: true, useCache: false });
+    const arena = await api.readArenaCollection();
+    await runAnalysis({ kind: 'text', text: arena.text, provider: 'arena' }, { persist: true, useCache: false });
   } catch (e) {
-    setState({ importError: 'arena-read', importErrorDetail: e instanceof Error ? e.message : String(e) });
+    const code = arenaErrorCode(e);
+    setState({ importError: code, importErrorDetail: code === 'api' && e instanceof Error ? e.message : null });
   } finally {
     setState({ analyzing: false });
   }
+}
+
+/** The code the API gave for an Arena read that failed ('arena-not-running', …), or 'api' when the call itself failed. */
+function arenaErrorCode(e: unknown): string {
+  return e instanceof api.ApiError && e.status === 422 && e.message.startsWith('arena-') ? e.message : 'api';
 }
 
 /** Forgets the quick import; a signed-in user falls back to the collections in scope. */
@@ -198,6 +205,11 @@ export async function setScope(scope: Scope): Promise<void> {
   setState({ scope });
   await storage.setJson(storage.keys.scope, scope);
   await analyzeScope();
+}
+
+/** Narrows the Decks page; the analysis itself stays as it is. */
+export function setDeckFilter(deckFilter: DeckFilter): void {
+  setState({ deckFilter });
 }
 
 /** A deck outside the eager set is built by the API on first open and kept for the session. */
@@ -318,11 +330,11 @@ export async function importIntoCollection(id: string, text: string, provider: s
   return result;
 }
 
-/** Null when the logs contained no cards. */
-export async function importArenaIntoCollection(id: string, files: File[], mode: ImportMode): Promise<ImportResult | null> {
-  const parsed = await api.parseArenaLogs(files);
-  if (parsed.cards === 0) return null;
-  return importIntoCollection(id, parsed.text, 'arena', mode);
+/** Replaces the collection's cards with the collection of MTG Arena running on this machine. */
+export async function syncCollectionFromArena(id: string): Promise<ImportResult> {
+  const result = await api.syncCollectionFromArena(id);
+  patchCollection(result.collection);
+  return result;
 }
 
 export async function addCollectionCard(id: string, name: string, quantity: number): Promise<CardChangeResult> {

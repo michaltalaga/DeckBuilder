@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import { refreshAnalysisIfStale, setScope } from '../actions';
+import { refreshAnalysisIfStale, setDeckFilter, setScope } from '../actions';
 import ColorPips from '../components/ColorPips';
 import DeckSummaryCard from '../components/DeckSummaryCard';
 import { Alert, Paper, Progress } from '../components/Ui';
+import { archetypesOf, deckColors, groupDecks, isDeckFiltered, matchesDeckFilter, noDeckFilter, type DeckColor } from '../decks';
 import { useT } from '../i18n';
 import { hasCollection, scopeIds, useAppState } from '../store';
 import type { RankedUnitDto } from '../types';
@@ -53,6 +54,45 @@ function ScopeBar() {
   );
 }
 
+function DeckFilterBar({ ranked }: { ranked: readonly RankedUnitDto[] }) {
+  const { deckFilter: filter } = useAppState();
+  const t = useT();
+  function toggleColor(color: DeckColor) {
+    const colors = filter.colors.includes(color) ? filter.colors.filter((c) => c !== color) : [...filter.colors, color];
+    setDeckFilter({ ...filter, colors });
+  }
+  return (
+    <div className="toolbar-row mb-2">
+      <div className="color-filters" role="group" aria-label={t('decks.filter.colors')}>
+        {deckColors.map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={`color-toggle ct-${c.toLowerCase()}`}
+            aria-pressed={filter.colors.includes(c)}
+            title={t('color.' + c)}
+            aria-label={t('color.' + c)}
+            onClick={() => toggleColor(c)}
+          />
+        ))}
+      </div>
+      <select
+        className="select auto compact"
+        value={filter.archetype ?? ''}
+        onChange={(e) => setDeckFilter({ ...filter, archetype: e.target.value || null })}
+        aria-label={t('decks.filter.archetype')}
+      >
+        <option value="">{t('decks.filter.allarchetypes')}</option>
+        {archetypesOf(ranked).map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export default function DecksPage() {
   const s = useAppState();
   const t = useT();
@@ -87,37 +127,42 @@ export default function DecksPage() {
     );
   }
 
-  // One card per archetype: the best color variant, the other buildable variants as chips.
+  // One card per archetype: the best color variant that passes the filter, the other buildable ones that pass it as chips.
   const ranked = s.analysis.ranked;
-  const groups: { best: RankedUnitDto; others: RankedUnitDto[] }[] = [];
-  const byArchetype = new Map<string, { best: RankedUnitDto; others: RankedUnitDto[] }>();
-  for (const r of ranked.filter((x) => x.passesGate)) {
-    const group = byArchetype.get(r.archetypeId);
-    if (group) group.others.push(r);
-    else {
-      const g = { best: r, others: [] as RankedUnitDto[] };
-      byArchetype.set(r.archetypeId, g);
-      groups.push(g);
-    }
-  }
-  const misses: RankedUnitDto[] = [];
-  const seen = new Set<string>();
-  for (const r of ranked.filter((x) => !x.passesGate)) {
-    if (byArchetype.has(r.archetypeId) || seen.has(r.archetypeId)) continue;
-    seen.add(r.archetypeId);
-    misses.push(r);
-  }
+  const filter = s.deckFilter;
+  const filtered = isDeckFiltered(filter);
+  const unfiltered = groupDecks(ranked);
+  const { groups, misses } = filtered ? groupDecks(ranked.filter((r) => matchesDeckFilter(r, filter))) : unfiltered;
+  const clearFilter = () => setDeckFilter(noDeckFilter);
 
   return (
     <>
       <h1 className="title">{t('decks.title')}</h1>
       <ScopeBar />
-      {s.analyzing && <Progress className="mb-3" />}
-      {groups.length === 0 && !s.analyzing && (
-        <Alert severity="info" className="mb-3">
-          {t('decks.none')}
-        </Alert>
+      <DeckFilterBar ranked={ranked} />
+      {filtered && (
+        <p className="muted small filter-note">
+          {t('decks.filter.showing', groups.length, unfiltered.groups.length)}{' '}
+          <button type="button" className="link-btn" onClick={clearFilter}>
+            {t('decks.filter.clear')}
+          </button>
+        </p>
       )}
+      {s.analyzing && <Progress className="mb-3" />}
+      {groups.length === 0 &&
+        !s.analyzing &&
+        (filtered && misses.length === 0 ? (
+          <div className="empty compact">
+            <p className="muted">{t('decks.filter.none')}</p>
+            <button type="button" className="btn btn-outlined" onClick={clearFilter}>
+              {t('decks.filter.clear')}
+            </button>
+          </div>
+        ) : (
+          <Alert severity="info" className="mb-3">
+            {t(filtered ? 'decks.filter.nobuildable' : 'decks.none')}
+          </Alert>
+        ))}
       {groups.length > 0 && (
         <>
           <div className="overline">

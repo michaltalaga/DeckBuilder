@@ -179,7 +179,11 @@ export default function DeckDetailPage() {
       <Paper>
         <h2 className="subtitle mb-2">{t('deck.export')}</h2>
         <div className="wrap gap-2">
-          <button type="button" className="btn btn-filled" onClick={() => void copy(deck.export.moxfield)}>
+          <button type="button" className="btn btn-filled" onClick={() => void copy(deck.export.arena)}>
+            <Icon name="copy" size={18} />
+            {t('deck.copy.arena')}
+          </button>
+          <button type="button" className="btn btn-outlined" onClick={() => void copy(deck.export.moxfield)}>
             <Icon name="copy" size={18} />
             {t('deck.copy.moxfield')}
           </button>

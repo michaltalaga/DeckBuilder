@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
-import { importArenaIntoCollection, importIntoCollection, toast } from '../actions';
+import { importIntoCollection, syncCollectionFromArena, toast } from '../actions';
 import { ApiError } from '../api';
 import { useT } from '../i18n';
 import type { ImportMode, ImportResult } from '../types';
@@ -9,7 +9,7 @@ import MatchReportView from './MatchReportView';
 import Sheet from './Sheet';
 import { Alert, Progress } from './Ui';
 
-/** Import an export file, a pasted list or Arena logs into a collection, then show what matched. */
+/** Import an export file or a pasted list into a collection, or sync it from MTG Arena, then show what matched. */
 export default function ImportSheet({ open, editor, onClose }: { open: boolean; editor: CollectionEditor; onClose: () => void }) {
   const t = useT();
   const [mode, setMode] = useState<ImportMode>('merge');
@@ -63,11 +63,10 @@ export default function ImportSheet({ open, editor, onClose }: { open: boolean; 
     if (file) await importText(await file.text());
   }
 
-  async function onArenaFiles(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = '';
-    if (files.length === 0 || !detail) return;
-    await run(() => importArenaIntoCollection(detail.id, files, hasCards ? mode : 'replace'), 'arena-empty', 'arena-read');
+  function onArena() {
+    if (!detail) return;
+    // The collection mirrors Arena: a sync always replaces its cards.
+    return run(() => syncCollectionFromArena(detail.id), 'arena-empty', 'api');
   }
 
   async function onSample() {
@@ -119,11 +118,10 @@ export default function ImportSheet({ open, editor, onClose }: { open: boolean; 
               {t('collection.upload')}
               <input type="file" accept=".csv,.txt,.tsv,.json" hidden onChange={(e) => void onFile(e)} disabled={busy} />
             </label>
-            <label className={`btn btn-outlined${busy ? ' disabled' : ''}`}>
+            <button type="button" className="btn btn-outlined" onClick={() => void onArena()} disabled={busy}>
               <Icon name="gamepad" size={18} />
-              {t('collection.arena.upload')}
-              <input type="file" accept=".log,.txt,.json" multiple hidden onChange={(e) => void onArenaFiles(e)} disabled={busy} />
-            </label>
+              {t('collection.arena.sync')}
+            </button>
           </div>
 
           <textarea className="textarea mt-3" rows={6} placeholder={t('import.paste')} value={pasted} onChange={(e) => setPasted(e.target.value)} disabled={busy} />
@@ -148,9 +146,7 @@ export default function ImportSheet({ open, editor, onClose }: { open: boolean; 
               {t('collection.error.' + error)}
             </Alert>
           )}
-          <p className="muted small mt-3">
-            {t('collection.arena.path')} <code>%USERPROFILE%\AppData\LocalLow\Wizards Of The Coast\MTGA\Player.log</code>
-          </p>
+          <p className="muted small mt-3">{t('collection.arena.sync.hint')}</p>
         </>
       )}
     </Sheet>

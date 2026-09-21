@@ -16,6 +16,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\DeckBuilder.ArenaReader\DeckBuilder.ArenaReader.csproj" />
     <ProjectReference Include="..\DeckBuilder.Contracts\DeckBuilder.Contracts.csproj" />
     <ProjectReference Include="..\DeckBuilder.DataBuild\DeckBuilder.DataBuild.csproj" />
   </ItemGroup>

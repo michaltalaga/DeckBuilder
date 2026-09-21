@@ -73,7 +73,7 @@ cardCommand.SetAction(async (parseResult, ct) =>
 });
 
 // suggest <csv>
-var csvArgument = new Argument<string>("csv") { Description = "Collection export (Archidekt, Moxfield, ManaBox, simple CSV, text list or MTG Arena Player.log)" };
+var csvArgument = new Argument<string>("csv") { Description = "Collection export (Archidekt, Moxfield, ManaBox, simple CSV, text list or the app's MTG Arena JSON)" };
 var formatOption = new Option<string?>("--format") { Description = "Legality filter: standard, pioneer, modern, legacy, vintage, pauper" };
 var providerOption = new Option<string>("--provider") { Description = "auto, archidekt, moxfield, manabox, simple, text, arena", DefaultValueFactory = _ => "auto" };
 var reportOutOption = new Option<string?>("--out") { Description = "Folder for Markdown reports and export files" };
@@ -109,13 +109,6 @@ suggestCommand.SetAction(async (parseResult, ct) =>
     var collection = new CollectionMatcher(index, lookup, arenaIds).Match(parsedCollection.Rows);
     var r = collection.Report;
     Console.WriteLine($"provider: {parsedCollection.ProviderName}; rows: {r.TotalRows}; matched: {r.MatchedRows} rows / {r.MatchedCards} cards / {r.MatchedCopies} copies; fuzzy: {r.Fuzzy.Count}; unmatched: {r.Unmatched.Count}; excluded: {r.Excluded.Count}");
-    if (parsedCollection.Arena is { } arena)
-    {
-        Console.WriteLine(arena.Snapshot
-            ? $"arena: full collection snapshot in the log, {arena.SnapshotCards} distinct cards"
-            : $"arena: no collection dump in the log (Arena stopped logging it in 2021); cards come from {arena.Decks} decks and {arena.CardPools} card pools"
-              + (arena.DeckNames.Count > 0 ? $": {string.Join(", ", arena.DeckNames)}" : ""));
-    }
     foreach (var m in r.ByMethod.OrderBy(kv => kv.Key)) Console.WriteLine($"  {m.Key}: {m.Value}");
     foreach (var fz in r.Fuzzy) Console.WriteLine($"  fuzzy line {fz.Line}: '{fz.RawName}' -> {fz.Card.Name} (d={fz.Distance})");
     foreach (var u in r.Unmatched) Console.WriteLine($"  unmatched line {u.Line}: '{u.Name}' x{u.Quantity}" + (u.Suggestion is null ? "" : $" (did you mean {u.Suggestion}?)"));

@@ -13,9 +13,7 @@ public sealed record AnalyzeRequest(string? Text, string? Provider, string? Form
 /// <summary>Builds one deck that the analysis did not build eagerly. Same source and options as the analysis.</summary>
 public sealed record BuildRequest(string? Text, string? Provider, string? Format, string? Lang, string UnitId, IReadOnlyList<Guid>? CollectionIds = null);
 
-public sealed record ArenaInfo(bool Snapshot, int SnapshotCards, int Decks, int CardPools, IReadOnlyList<string> DeckNames);
-
-public sealed record ParsedInfo(string ProviderId, string ProviderName, ArenaInfo? Arena);
+public sealed record ParsedInfo(string ProviderId, string ProviderName);
 
 public sealed record FuzzyDto(int Line, string RawName, string CardName, int Distance);
 
@@ -71,7 +69,7 @@ public sealed record SourceDto(string Color, int Count);
 
 public sealed record QuotaDto(string Label, int Have, int Min);
 
-public sealed record ExportDto(string Moxfield, string Archidekt);
+public sealed record ExportDto(string Moxfield, string Archidekt, string Arena);
 
 public sealed record DeckDto(
     string Id,
@@ -106,5 +104,5 @@ public sealed record AnalyzeResponse(
     IReadOnlyDictionary<string, DeckDto> Decks,
     string? Error);
 
-/// <summary>The compact JSON extracted from uploaded Arena logs; the app imports it like any other collection text.</summary>
-public sealed record ArenaParseResponse(string Text, ArenaInfo Info, int Cards);
+/// <summary>The collection of the MTG Arena client running on the server’s machine, as the compact Arena JSON the app analyses like any other collection text.</summary>
+public sealed record ArenaCollectionResponse(string Text, int Cards, int Copies);

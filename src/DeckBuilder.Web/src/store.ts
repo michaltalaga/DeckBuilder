@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { noDeckFilter, type DeckFilter } from './decks';
 import { readTheme, type Theme } from './theme';
 import type { AnalyzeResponse, CollectionSummary, DeckDto, StatusDto, UserInfo } from './types';
 
@@ -42,6 +43,8 @@ export interface AppState {
   importErrorDetail: string | null;
   /** Decks built on demand, beyond the eager set of the analysis. */
   decks: Record<string, DeckDto>;
+  /** What the Decks page shows; kept for the session, so it is still set after opening a deck. */
+  deckFilter: DeckFilter;
   toast: Toast | null;
 }
 
@@ -64,6 +67,7 @@ const initial: AppState = {
   importError: null,
   importErrorDetail: null,
   decks: {},
+  deckFilter: noDeckFilter,
   toast: null,
 };
 

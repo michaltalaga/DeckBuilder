@@ -3,8 +3,8 @@
 What 60-card Magic: The Gathering decks can you build from the cards you own?
 
 DeckBuilder is a deterministic, LLM-free deck proposer. You give it your collection export
-(Archidekt, Moxfield, ManaBox, a simple `name,quantity` CSV, a plain "4 Lightning Bolt" list or
-an MTG Arena log), it looks up exactly those cards, tags them with functional traits, scores a set
+(Archidekt, Moxfield, ManaBox, a simple `name,quantity` CSV or a plain "4 Lightning Bolt" list), or
+it reads your collection from MTG Arena running on the same PC. It looks up exactly those cards, tags them with functional traits, scores a set
 of hand-defined archetypes against your collection, and assembles ready-to-play decks with an
 explanation for every card. Basic lands are treated as unlimited; each deck tells you how many to
 pull from your pile.
@@ -23,8 +23,8 @@ pull from your pile.
   app on the same origin and handles Google sign-in with a SQLite database (EF Core, code-first,
   migrations).
 - **Collections are piles of cards.** A signed-in user keeps any number of collections (a built
-  deck, a binder, a trade box, a wishlist), imports into each one (export files, pasted lists,
-  Arena logs; add to the cards or replace them), adds cards by name, browses them as a list or as
+  deck, a binder, a trade box, a wishlist), imports into each one (export files or pasted lists;
+  add to the cards or replace them) or syncs one from MTG Arena, adds cards by name, browses them as a list or as
   card images with search, color and type filters and sorting, changes copies, moves copies to
   another collection, exports a collection as a list or CSV, and builds decks from all collections
   or a chosen subset. A physical copy lives in exactly one collection, so a card in two collections
@@ -37,34 +37,37 @@ pull from your pile.
   Scryfall Tagger community tags, per-set printing shards for exact-printing matches, and the
   MTG Arena card ids.
 
-### Importing from MTG Arena
+### Syncing from MTG Arena
 
-Arena writes `%USERPROFILE%\AppData\LocalLow\Wizards Of The Coast\MTGA\Player.log` (and
-`Player-prev.log` from the previous run) when **Options → Account → Detailed Logs (Plugin Support)**
-is on; the file is rewritten at every start. Since 2021 the client no longer logs the whole
-collection, so the importer reads what is still there: the legacy `PlayerInventory.GetPlayerCardsV3`
-dump when an old log has one, every deck the player owns (the start-up deck cache, deck saves, event
-decks and courses; WotC net decks and the precon catalog are skipped) and limited card pools.
-Deck-derived quantities are the most copies used in one deck, a lower bound of what is owned.
+Arena has not written the card collection to its log since 2021; the client keeps it in memory.
+`src/DeckBuilder.ArenaReader` reads it from the running game the way Arena trackers do, through a
+read-only handle, changing nothing in the game: it finds the Mono runtime's root domain through
+`mono_get_root_domain`, looks up Arena's service registry (`Wizards.Mtga.Pantry.instance`, which stays
+loaded during matches; `WrapperController.Instance` on the home screen as a fallback) and reads the
+inventory service's `Cards` dictionary, Arena card id (`grpId`) → copies. The Mono structure offsets
+are those of Arena's Unity 6 player (`Mono/MonoOffsets.cs`). The reader checks what it follows, so
+after an Arena update that moves them it reports the collection as unreadable instead of guessing;
+`LiveArenaTests` checks the real client whenever Arena is running.
 
-The app streams the log files to `POST /api/arena/parse`, which returns the compact
-`{"source":"mtga-log",…}` JSON and keeps nothing. Arena card ids (`grpId`) map to cards through
-Scryfall's `arena_id`, stored in `arena-ids.bin`; Alchemy "A-" rebalances map to their paper card.
-The compact JSON, or a plain `{"<grpId>": count}` export from another tracker, can also be pasted
+The API reads Arena only for requests from its own machine, so this works when the app runs on the
+PC you play on: `POST /api/collections/{id}/arena` replaces a collection's cards with the Arena
+collection, and `GET /api/arena/collection` returns it as compact `{"source":"mtga",…}` JSON for the
+quick analysis. Arena card ids map to cards through Scryfall's `arena_id`, stored in
+`arena-ids.bin`; Alchemy "A-" rebalances map to their paper card. The compact JSON can also be pasted
 or given to `suggest`.
 
 ## Repository layout
 
 ```
 config/                    tags.yaml, oracle-tag-map.yaml, settings.yaml, archetypes/*.yaml
-src/DeckBuilder.Core       engine: model, CSV providers, Arena log parser, matching, feasibility, assembly, reporting
+src/DeckBuilder.Core       engine: model, CSV providers, Arena JSON, matching, feasibility, assembly, reporting
 src/DeckBuilder.Contracts  request/response types of the API
 src/DeckBuilder.DataBuild  Scryfall download, YAML config compiler, rule tagger, index writer/reader
-src/DeckBuilder.ArenaRecorder  `arena-recorder`: follows MTG Arena's Player.log and records everything as JSON
+src/DeckBuilder.ArenaReader  reads the card collection from the running MTG Arena client (Windows)
 src/DeckBuilder.Cli        `data build`, `card <name>`, `suggest <csv>`
 src/DeckBuilder.Api        ASP.NET Core host: analysis and lookup endpoints, Google sign-in, SQLite, serves the web app
 src/DeckBuilder.Web        React + TypeScript + Vite app (PWA); its build lands in the API's wwwroot
-tests/                     xUnit suites for Core, DataBuild and the API (integration); Vitest in src/DeckBuilder.Web
+tests/                     xUnit suites for Core, DataBuild, the Arena reader and the API (integration); Vitest in src/DeckBuilder.Web
 ```
 
 ## Local development
@@ -118,9 +121,10 @@ dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts
 | `GET /api/status` | Index version, card count, configured sign-in providers |
 | `POST /api/decks/analyze` | `{ text, provider?, format?, lang?, eager? }` or `{ collectionIds, … }` → match report, ranked archetypes, built decks |
 | `POST /api/decks/build` | same source plus `unitId` → one deck outside the eager set |
-| `POST /api/arena/parse` | multipart upload of Player.log files → compact Arena JSON |
+| `GET /api/arena/collection` | The collection of MTG Arena running on the API's machine as compact Arena JSON; otherwise 422 `arena-not-running`, `arena-not-ready`, `arena-unsupported` or `arena-unreadable` |
 | `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/{id}` | The signed-in user's collections (name, kind, counts; `GET {id}` also the cards with mana cost, type, colors and images) |
 | `POST /api/collections/{id}/import` | `{ text, provider?, mode: replace\|merge }` → report plus the updated collection |
+| `POST /api/collections/{id}/arena` | Replaces the collection's cards with the MTG Arena collection → report plus the updated collection |
 | `POST /api/collections/{id}/cards` | `{ name, quantity }` → adds copies of a card found by name |
 | `PUT/DELETE /api/collections/{id}/cards/{cardId}` | `{ quantity }` sets copies (0 removes); DELETE removes; both return the card and the new counts |
 | `POST /api/collections/{id}/cards/{cardId}/move` | `{ targetId, quantity }` → moves copies to another collection |
@@ -130,7 +134,7 @@ dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts
 | `GET /api/meta` | Tags, rules, archetypes and engine settings of the loaded index |
 | `GET /api/me`, `/auth/login/google`, `POST /auth/logout` | Account |
 
-Every `POST` needs the `X-Requested-With: XMLHttpRequest` header, the cross-site request forgery
+Every `POST`, and the Arena read, needs the `X-Requested-With: XMLHttpRequest` header, the cross-site request forgery
 guard for cookie sessions.
 
 ## Configuration
@@ -144,20 +148,6 @@ guard for cookie sessions.
 - `config/settings.yaml` — engine constants (feasibility weights, land count formula, coherence).
 
 Config is validated at build time; unknown tags or roles fail the build.
-
-## Recording MTG Arena games: arena-recorder
-
-`src/DeckBuilder.ArenaRecorder` is a standalone console app, the first piece of our own Arena
-tracker. It follows `Player.log` while you play and records everything in it as plain JSON files:
-every game with all of its messages (moves, game states, timers), results, inventory changes,
-decks, events and rank, all with timestamps, plus a byte-for-byte copy of the log, which Arena
-overwrites at every start.
-
-```bash
-dotnet run --project src/DeckBuilder.ArenaRecorder -c Release
-```
-
-See [its README](src/DeckBuilder.ArenaRecorder/README.md) for the options and the file formats.
 
 ## Accounts: Google sign-in
 

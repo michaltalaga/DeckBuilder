@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { clearCollection, importArenaFiles, importText, toast } from '../actions';
+import { clearCollection, importFromArena, importText, toast } from '../actions';
 import { useT } from '../i18n';
 import { getState, hasCollection, useAppState } from '../store';
 import { Icon } from './Icons';
@@ -33,11 +33,8 @@ export default function QuickImport({ intro = true }: { intro?: boolean }) {
     await importAndGo(await file.text());
   }
 
-  async function onArenaFiles(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = '';
-    if (files.length === 0) return;
-    await importArenaFiles(files);
+  async function onArena() {
+    await importFromArena();
     announce();
   }
 
@@ -81,15 +78,10 @@ export default function QuickImport({ intro = true }: { intro?: boolean }) {
       <Paper>
         <h2 className="subtitle">{t('collection.arena.title')}</h2>
         <p className="muted small mb-2">{t('collection.arena.intro')}</p>
-        <label className={`btn btn-outlined${busy ? ' disabled' : ''}`}>
+        <button type="button" className="btn btn-outlined" onClick={() => void onArena()} disabled={busy}>
           <Icon name="gamepad" size={18} />
-          {t('collection.arena.upload')}
-          <input type="file" accept=".log,.txt,.json" multiple hidden onChange={(e) => void onArenaFiles(e)} disabled={busy} />
-        </label>
-        <p className="muted small mt-2">
-          {t('collection.arena.path')} <code>%USERPROFILE%\AppData\LocalLow\Wizards Of The Coast\MTGA\Player.log</code>
-        </p>
-        <p className="muted small">{t('collection.arena.note')}</p>
+          {t('collection.arena.read')}
+        </button>
       </Paper>
 
       {busy && (

@@ -9,7 +9,7 @@ describe('i18n', () => {
   });
 
   it('formats placeholders and falls back to English', () => {
-    expect(t('pl', 'collection.arena.partial', 3, 1)).toContain('talie: 3');
+    expect(t('pl', 'import.title', 'Arena')).toBe('Import do: Arena');
     expect(t('en', 'no.such.key')).toBe('no.such.key');
   });
 

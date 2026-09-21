@@ -23,6 +23,8 @@ builder.Services.AddScoped<CollectionsService>();
 // Card index in memory for lookups (the engine runs in the browser over the user's own cards).
 builder.Services.AddSingleton<IndexHost>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<IndexHost>());
+// The MTG Arena client on this machine, read on request.
+builder.Services.AddSingleton<IArenaCollectionSource, ArenaCollectionSource>();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.TypeInfoResolverChain.Insert(0, ContractsJsonContext.Default));
 
 // Authentication: cookie session, external providers configured in appsettings / user secrets.
@@ -119,6 +121,7 @@ app.MapAuthEndpoints();
 app.MapCardEndpoints();
 app.MapAnalyzeEndpoints();
 app.MapCollectionEndpoints();
+app.MapArenaEndpoints();
 // Unknown API paths are 404s; every other unknown path is a client-side route of the web app.
 app.MapFallback("/api/{**rest}", () => Results.NotFound());
 app.MapFallback("/auth/{**rest}", () => Results.NotFound());

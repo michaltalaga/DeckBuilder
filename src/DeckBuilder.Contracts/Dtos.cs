@@ -18,7 +18,7 @@ public sealed record UserInfo(string Id, string Name, string? Email, string? Ava
 
 public sealed record ProvidersResponse(IReadOnlyList<string> Providers);
 
-/// <summary>One parsed line of a collection export. Rows from an MTG Arena log carry the Arena card id (grpId) and no name.</summary>
+/// <summary>One parsed line of a collection export. Rows from MTG Arena carry the Arena card id (grpId) and no name.</summary>
 public sealed record ResolveRow(int Line, string Name, int Quantity, string? Set, string? Number, string? ScryfallId, int Finish, int? ArenaId = null);
 
 public sealed record ResolveRequest(IReadOnlyList<ResolveRow> Rows);
@@ -53,7 +53,7 @@ public sealed record ResolveResponse(
 [JsonSerializable(typeof(BuildRequest))]
 [JsonSerializable(typeof(AnalyzeResponse))]
 [JsonSerializable(typeof(DeckDto))]
-[JsonSerializable(typeof(ArenaParseResponse))]
+[JsonSerializable(typeof(ArenaCollectionResponse))]
 [JsonSerializable(typeof(IReadOnlyList<CollectionSummary>))]
 [JsonSerializable(typeof(CollectionSummary))]
 [JsonSerializable(typeof(CollectionDetail))]

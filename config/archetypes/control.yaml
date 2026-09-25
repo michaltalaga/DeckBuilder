@@ -28,4 +28,4 @@ quotas:
   - { role: Finisher, min: 3, priority: 2 }
   - { tag: board-wipe, min: 2, priority: 1 }
 curve: { "1": 2, "2": 9, "3": 8, "4": 7, "5+": 6 }
-lands: { min: 25, max: 26 }
+lands: { min: 25, max: 26, maxTapped: 7 }

@@ -36,9 +36,17 @@ public sealed class AssemblySettings
     public int RunnersUp { get; set; } = 3;
     /// <summary>Nonbasic lands never fill the last N land slots, so basics keep colors honest.</summary>
     public int NonbasicReserve { get; set; } = 4;
-    public double EnterTappedPenalty { get; set; } = 0.5;
+    public double EnterTappedPenalty { get; set; } = 1.0;
+    /// <summary>Most lands that always enter tapped, unless the archetype sets its own (lands.maxTapped).</summary>
+    public int MaxTappedLands { get; set; } = 5;
     /// <summary>Mana value assigned to X spells for curve buckets.</summary>
     public int XSpellMv { get; set; } = 3;
+    /// <summary>A rated card with at least this archetype fit is a primary pick; below it, a filler (fit 0 never goes in).</summary>
+    public int RatedFitFloor { get; set; } = 4;
+    /// <summary>A two-color deck needs this many spell copies of each color; with fewer it is the mono-color deck with extra lands, and is dropped.</summary>
+    public int MinColorCopies { get; set; } = 6;
+    /// <summary>Strength points lost per color short of sources for its double-pip cards.</summary>
+    public double FewSourcesPenalty { get; set; } = 3;
 }
 
 public sealed class CoherenceSettings
@@ -49,4 +57,6 @@ public sealed class CoherenceSettings
     public double ManaQuality { get; set; } = 0.1;
     public int EngineCopiesNorm { get; set; } = 8;
     public int SourcesNorm { get; set; } = 8;
+    /// <summary>A rated card counts toward synergy at this archetype fit or above.</summary>
+    public int RatedSynergyFit { get; set; } = 6;
 }

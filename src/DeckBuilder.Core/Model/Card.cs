@@ -75,6 +75,17 @@ public sealed class Card
     public required CardFace[] Faces { get; init; }
     public required TagHit[] Tags { get; init; }
 
+    /// <summary>Strength in 60-card constructed, 0-10, from config/card-ratings.jsonl; -1 when the card is not rated.</summary>
+    public int Rating { get; init; } = -1;
+
+    /// <summary>How good the card is in each archetype's deck, 0-10, in index meta archetype order (-1 unrated); empty when the card is not rated.</summary>
+    public int[] Fit { get; init; } = [];
+
+    public bool IsRated => Rating >= 0;
+
+    /// <summary>Rated fit for the archetype at <paramref name="ordinal"/> in the meta, or -1.</summary>
+    public int FitFor(int ordinal) => ordinal >= 0 && ordinal < Fit.Length ? Fit[ordinal] : -1;
+
     public Role Roles { get; internal set; }
 
     /// <summary>Scryfall id of the canonical printing (images, export); empty until printing ids are loaded.</summary>

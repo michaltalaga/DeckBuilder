@@ -34,8 +34,13 @@ pull from your pile.
   anything.
 - **The card index is built offline** by `deckbuilder data build` from Scryfall bulk data: one
   canonical printing per playable card, tags from the rules in `config/tags.yaml` merged with
-  Scryfall Tagger community tags, per-set printing shards for exact-printing matches, and the
-  MTG Arena card ids.
+  Scryfall Tagger community tags, per-set printing shards for exact-printing matches, the
+  MTG Arena card ids and the card ratings from `config/card-ratings.jsonl`.
+- **Cards are rated by Claude, offline**: `deckbuilder data rate` sends batches of cards (rules
+  text only) through the Claude Code CLI (`claude -p`, on the signed-in Claude subscription) and
+  stores, per card, a 0-10 strength in 60-card constructed and a 0-10 fit for every archetype.
+  The deck engine picks by that fit and ranks decks by their average fit ("strength"); unrated
+  cards fall back to the tag selectors.
 
 ### Syncing from MTG Arena
 
@@ -64,7 +69,7 @@ src/DeckBuilder.Core       engine: model, CSV providers, Arena JSON, matching, f
 src/DeckBuilder.Contracts  request/response types of the API
 src/DeckBuilder.DataBuild  Scryfall download, YAML config compiler, rule tagger, index writer/reader
 src/DeckBuilder.ArenaReader  reads the card collection from the running MTG Arena client (Windows)
-src/DeckBuilder.Cli        `data build`, `card <name>`, `suggest <csv>`
+src/DeckBuilder.Cli        `data build`, `data rate`, `card <name>`, `suggest <csv>`
 src/DeckBuilder.Api        ASP.NET Core host: analysis and lookup endpoints, Google sign-in, SQLite, serves the web app
 src/DeckBuilder.Web        React + TypeScript + Vite app (PWA); its build lands in the API's wwwroot
 tests/                     xUnit suites for Core, DataBuild, the Arena reader and the API (integration); Vitest in src/DeckBuilder.Web
@@ -77,6 +82,10 @@ Requirements: .NET 10 SDK and Node.js LTS (22 or newer).
 ```bash
 # 1. Build the card index (downloads ~85 MB from Scryfall on first run, cached in .cache/scryfall)
 dotnet run --project src/DeckBuilder.Cli -- data build --out src/DeckBuilder.Api/App_Data/index
+
+#    Optional: rate cards first (needs `claude` signed in; `--collection <export>` rates only
+#    your cards, no option rates every MTG Arena card), then build the index again.
+dotnet run --project src/DeckBuilder.Cli -- data rate --collection my-collection.csv
 
 # 2. Run the API. Building it also builds the web app (npm ci + vite build) into its wwwroot.
 dotnet run --project src/DeckBuilder.Api
@@ -149,7 +158,10 @@ guard for cookie sessions.
   Colors are a core color plus allowed secondaries (Tempo: blue with any one other color), or
   `core: any` for the generic strategies (Midrange, Control, Aggro, Tokens, +1/+1 Counters, Spells),
   which are built in every color and every pair.
-- `config/settings.yaml` — engine constants (feasibility weights, land count formula, coherence).
+- `config/settings.yaml` — engine constants (feasibility weights, land count formula, coherence,
+  tapped-land cap, rated-fit thresholds).
+- `config/card-ratings.jsonl` — Claude's card ratings, one JSON line per card keyed by Scryfall
+  oracle id. Refresh with `data rate` (see below); a run resumes where the last one stopped.
 
 Config is validated at build time; unknown tags or roles fail the build.
 

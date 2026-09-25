@@ -10,7 +10,8 @@ namespace DeckBuilder.Core.Index;
 public static class IndexBinary
 {
     private static readonly byte[] Magic = "DBIX"u8.ToArray();
-    private const int FormatVersion = 1;
+    /// <summary>2 added the rating columns; version 1 files still load, without ratings.</summary>
+    private const int FormatVersion = 2;
 
     public static byte[] Write(IndexDocument doc)
     {
@@ -45,6 +46,9 @@ public static class IndexBinary
             WriteStringTable(w, doc.FaceType);
             WriteInts(w, doc.TagOff);
             WriteInts(w, doc.TagVal);
+            WriteInts(w, doc.Rating);
+            WriteStrings(w, doc.FitKeys);
+            WriteInts(w, doc.Fit);
         }
         return stream.ToArray();
     }
@@ -57,7 +61,7 @@ public static class IndexBinary
         var magic = r.ReadBytes(4);
         if (!magic.AsSpan().SequenceEqual(Magic)) throw new InvalidDataException("Not a DeckBuilder card index.");
         var format = r.ReadInt32();
-        if (format != FormatVersion) throw new InvalidDataException($"Unsupported card index format {format}.");
+        if (format is < 1 or > FormatVersion) throw new InvalidDataException($"Unsupported card index format {format}.");
         var doc = new IndexDocument
         {
             Schema = r.ReadInt32(),
@@ -87,6 +91,12 @@ public static class IndexBinary
         doc.FaceType = ReadStringTable(r);
         doc.TagOff = ReadInts(r);
         doc.TagVal = ReadInts(r);
+        if (format >= 2)
+        {
+            doc.Rating = ReadInts(r);
+            doc.FitKeys = ReadStrings(r);
+            doc.Fit = ReadInts(r);
+        }
         return doc;
     }
 

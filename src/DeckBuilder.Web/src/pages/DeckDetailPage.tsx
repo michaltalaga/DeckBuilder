@@ -87,6 +87,9 @@ export default function DeckDetailPage() {
       <p className="muted small mb-2">{deck.description}</p>
       <div className="wrap gap-1 mb-3">
         <Chip color="primary">
+          {t('decks.strength')} {Math.round(deck.strength)}
+        </Chip>
+        <Chip outlined>
           {t('decks.feasibility')} {Math.round(deck.feasibility)}
         </Chip>
         <Chip color="secondary">

@@ -32,7 +32,7 @@ public sealed record ReportDto(
 
 public sealed record ComponentsDto(double Engine, double Payoff, double Fuel, double Support, double Depth, double Mana);
 
-/// <summary>One archetype in one color combination, scored against the collection.</summary>
+/// <summary>One archetype in one color combination: <paramref name="Score"/> is its deck's strength when buildable, else its feasibility.</summary>
 public sealed record RankedUnitDto(
     string Id,
     string ArchetypeId,
@@ -78,6 +78,7 @@ public sealed record DeckDto(
     string Colors,
     double Feasibility,
     double Coherence,
+    double Strength,
     int TotalCards,
     int LandCount,
     double AverageMv,

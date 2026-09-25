@@ -9,8 +9,14 @@ namespace DeckBuilder.Core.Workflow;
 
 public sealed class AnalysisResult
 {
+    /// <summary>Buildable units by deck strength, then the ones that fail their gate.</summary>
     public required IReadOnlyList<FeasibilityResult> Ranked { get; init; }
+    /// <summary>Built decks of the first units (the eager limit); the others build on demand.</summary>
     public required IReadOnlyDictionary<string, Deck> Decks { get; init; }
+    /// <summary>Deck strength (0-100) of every buildable unit, by unit id.</summary>
+    public required IReadOnlyDictionary<string, double> Strength { get; init; }
+    /// <summary>Two-color units dropped because their deck barely used one color (the mono-color unit covers them).</summary>
+    public required IReadOnlyList<string> Merged { get; init; }
 }
 
 /// <summary>Entry point of the engine: plans units, scores feasibility and builds decks. Hosts drive it unit by unit.</summary>
@@ -36,21 +42,41 @@ public sealed class DeckEngine
 
     public FeasibilityResult Score(AnalysisUnit unit, Collection collection, Format? format) => _scorer.Score(unit, collection, format);
 
-    public Deck Build(FeasibilityResult feasibility, Format? format) => _assembler.Build(feasibility, format);
+    public Deck Build(FeasibilityResult feasibility, Format? format, bool explain = true) => _assembler.Build(feasibility, format, explain);
 
-    /// <summary>Scores every unit and builds a deck for every unit that passes its gate (up to <paramref name="eagerLimit"/> in rank order).</summary>
+    /// <summary>
+    /// Scores every unit, builds a deck for every unit that passes its gate and ranks them by deck strength.
+    /// Two-color decks that barely use one color are dropped; the first <paramref name="eagerLimit"/> decks are returned.
+    /// </summary>
     public AnalysisResult AnalyzeAll(Collection collection, Format? format, int eagerLimit = int.MaxValue)
     {
-        var ranked = Units.Select(u => Score(u, collection, format)).ToList();
-        ranked.Sort(FeasibilityScorer.Compare);
-        var decks = new Dictionary<string, Deck>();
-        var built = 0;
+        var scored = Units.Select(u => Score(u, collection, format)).ToList();
+        var built = new Dictionary<string, Deck>(StringComparer.Ordinal);
+        var merged = new List<string>();
+        foreach (var f in scored)
+        {
+            if (!f.PassesGate) continue;
+            var deck = Build(f, format, explain: false);
+            if (f.Unit.ColorCount >= 2 && DeckAssembler.MinorColorCopies(deck) < Settings.Assembly.MinColorCopies) merged.Add(f.Unit.Id);
+            else built[f.Unit.Id] = deck;
+        }
+
+        var ranked = scored.Where(f => !f.PassesGate || built.ContainsKey(f.Unit.Id)).ToList();
+        ranked.Sort((a, b) =>
+        {
+            var c = b.PassesGate.CompareTo(a.PassesGate);
+            if (c != 0 || !a.PassesGate) return c != 0 ? c : FeasibilityScorer.Compare(a, b);
+            c = built[b.Unit.Id].Strength.CompareTo(built[a.Unit.Id].Strength);
+            return c != 0 ? c : FeasibilityScorer.Compare(a, b);
+        });
+
+        var decks = new Dictionary<string, Deck>(StringComparer.Ordinal);
         foreach (var f in ranked)
         {
-            if (!f.PassesGate || built >= eagerLimit) continue;
+            if (!f.PassesGate || decks.Count >= eagerLimit) continue;
             decks[f.Unit.Id] = Build(f, format);
-            built++;
         }
-        return new AnalysisResult { Ranked = ranked, Decks = decks };
+        var strength = built.ToDictionary(kv => kv.Key, kv => kv.Value.Strength, StringComparer.Ordinal);
+        return new AnalysisResult { Ranked = ranked, Decks = decks, Strength = strength, Merged = merged };
     }
 }

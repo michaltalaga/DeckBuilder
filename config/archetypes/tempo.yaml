@@ -26,4 +26,4 @@ quotas:
   - { role: CheapInteraction, min: 8, priority: 3 }
   - { type: Creature, min: 16, priority: 1 }
 curve: { "1": 10, "2": 14, "3": 8, "4": 4, "5+": 0 }
-lands: { min: 20, max: 22 }
+lands: { min: 20, max: 22, maxTapped: 3 }

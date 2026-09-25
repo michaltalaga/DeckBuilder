@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 using DeckBuilder.DataBuild.Scryfall;
@@ -43,6 +44,10 @@ public sealed class ProcessedCard
     public required string CollectorNumber { get; init; }
     public required string? ImageSmall { get; init; }
     public List<TagHit> Tags { get; } = new();
+    /// <summary>Constructed strength 0-10 from config/card-ratings.jsonl; -1 when not rated.</summary>
+    public int Rating { get; set; } = -1;
+    /// <summary>Fit 0-10 by archetype id; null when not rated.</summary>
+    public IReadOnlyDictionary<string, int>? Fit { get; set; }
 
     public TaggableCard ToTaggable()
     {
@@ -278,7 +283,7 @@ public sealed class CardProcessor
             TypeLine = typeLine,
             Colors = colors,
             Identity = Colors.FromList(card.ColorIdentity),
-            Produced = Colors.FromList(card.ProducedMana),
+            Produced = ProducedColors(Colors.FromList(card.ProducedMana), faces.Select(f => f.OracleText), (types & CardType.Land) != 0),
             LegalityMask = legality,
             Rarity = ParseRarity(card.Rarity),
             Power = primaryFace.Power,
@@ -292,6 +297,41 @@ public sealed class CardProcessor
             CollectorNumber = card.CollectorNumber,
             ImageSmall = card.ImageUris?.Small ?? card.CardFaces?.FirstOrDefault()?.ImageUris?.Small,
         };
+    }
+
+    private static readonly Regex AddColoredSymbol = new(@"\{([WUBRG])\}", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Colors a land's mana abilities give a 60-card deck. Scryfall lists every color that could come out, which overstates
+    /// lands that follow a commander (Command Tower: nothing), make one chosen color (Uncharted Haven: no fixing)
+    /// or restrict what their colored mana pays for (Cavern of Souls: only the unrestricted part counts).
+    /// </summary>
+    public static Color ProducedColors(Color listed, IEnumerable<string> oracleTexts, bool isLand)
+    {
+        const Color all = Color.W | Color.U | Color.B | Color.R | Color.G;
+        if (!isLand || (listed & all) == Color.None) return listed;
+        var lines = oracleTexts.SelectMany(t => t.Split('\n')).ToArray();
+        var text = string.Join('\n', lines);
+        if (text.Contains("commander's color identity", StringComparison.Ordinal)) return Color.None;
+
+        if (text.Contains("spend this mana only", StringComparison.OrdinalIgnoreCase))
+        {
+            var free = Color.None;
+            foreach (var line in lines)
+            {
+                var add = line.IndexOf("Add ", StringComparison.Ordinal);
+                if (add < 0 || line.Contains("spend this mana only", StringComparison.OrdinalIgnoreCase)) continue;
+                var ability = line[add..];
+                if (ability.Contains("any color", StringComparison.Ordinal)) free |= all;
+                foreach (Match m in AddColoredSymbol.Matches(ability)) free |= Colors.Parse(m.Groups[1].Value);
+            }
+            return listed & free;
+        }
+
+        var fixedColor = lines.Any(l => l.Contains("Add {", StringComparison.Ordinal) && AddColoredSymbol.IsMatch(l[l.IndexOf("Add {", StringComparison.Ordinal)..]));
+        if (text.Contains("mana of the chosen color", StringComparison.Ordinal) && !fixedColor && !text.Contains("any color", StringComparison.Ordinal))
+            return Color.None;
+        return listed;
     }
 
     public static Layout ParseLayout(string layout) => layout switch

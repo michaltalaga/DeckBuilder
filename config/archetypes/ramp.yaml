@@ -20,4 +20,4 @@ quotas:
   - { mvMin: 5, min: 6, priority: 2 }
   - { role: Removal, min: 4, priority: 2 }
 curve: { "1": 2, "2": 10, "3": 8, "4": 6, "5+": 10 }
-lands: { min: 24, max: 25 }
+lands: { min: 24, max: 25, maxTapped: 7 }

@@ -37,6 +37,9 @@ public sealed class CardIndex
 
     public string Version => Meta.Version;
 
+    /// <summary>True when at least one card carries a rating from config/card-ratings.jsonl.</summary>
+    public bool HasRatings { get; private init; }
+
     public IReadOnlyDictionary<Color, Card> Basics => _basics;
 
     public IEnumerable<KeyValuePair<string, int[]>> NameEntries => _byName;
@@ -76,6 +79,11 @@ public sealed class CardIndex
     {
         if (doc.Schema != IndexDocument.CurrentSchema) throw new InvalidDataException($"Unsupported index schema {doc.Schema}.");
         var n = doc.Count;
+        for (var a = 0; a < meta.Archetypes.Length; a++) meta.Archetypes[a].Ordinal = a;
+        var rated = doc.Rating.Length == n;
+        var stride = doc.FitKeys.Length;
+        // Fit columns follow the rating file's archetypes; map them onto the meta order (a new archetype stays unrated).
+        var fitColumn = meta.Archetypes.Select(a => Array.IndexOf(doc.FitKeys, a.Id)).ToArray();
         var cards = new Card[n];
         var byName = new Dictionary<string, List<int>>(n, StringComparer.Ordinal);
         var byFace = new Dictionary<string, List<int>>(n / 8, StringComparer.Ordinal);
@@ -101,6 +109,14 @@ public sealed class CardIndex
                 tags[t - tagStart] = new TagHit(v >> IndexDocument.TagIdShift, (v >> IndexDocument.RuleIdShift) & IndexDocument.RuleIdMask, (TagSource)(v & IndexDocument.SourceMask));
             }
 
+            var rating = rated ? doc.Rating[i] : -1;
+            var fit = Array.Empty<int>();
+            if (rating >= 0)
+            {
+                fit = new int[fitColumn.Length];
+                for (var a = 0; a < fit.Length; a++) fit[a] = fitColumn[a] < 0 ? -1 : doc.Fit[i * stride + fitColumn[a]];
+            }
+
             var card = new Card
             {
                 Id = i,
@@ -123,6 +139,8 @@ public sealed class CardIndex
                 Layout = (Layout)doc.Layout[i],
                 Faces = faces,
                 Tags = tags,
+                Rating = rating,
+                Fit = fit,
             };
             cards[i] = card;
 
@@ -133,7 +151,7 @@ public sealed class CardIndex
             }
         }
 
-        var index = new CardIndex(meta, cards, Freeze(byName), Freeze(byFace));
+        var index = new CardIndex(meta, cards, Freeze(byName), Freeze(byFace)) { HasRatings = cards.Any(c => c.IsRated) };
         RoleDeriver.Apply(index);
         return index;
     }

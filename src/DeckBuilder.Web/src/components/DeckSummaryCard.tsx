@@ -18,7 +18,7 @@ export default function DeckSummaryCard({ unit, deck, onOpen }: { unit: RankedUn
           <ColorPips colors={unit.colors} />
         </div>
         <div className="muted small">
-          {t('decks.feasibility')} {score}
+          {t(unit.passesGate ? 'decks.strength' : 'decks.feasibility')} {score}
           {deck && (
             <>
               {' · '}

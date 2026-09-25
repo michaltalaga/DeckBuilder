@@ -24,6 +24,10 @@ public sealed class ArchetypeDefinition
     /// <summary>Feasibility gate on owned lands (e.g. at least 8 Gate copies).</summary>
     public Selector? LandGate { get; set; }
     public int LandGateMinCopies { get; set; }
+
+    /// <summary>Position in the index meta, which is also the card fit column (<see cref="Model.Card.FitFor"/>); set when the index loads.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int Ordinal { get; set; } = -1;
 }
 
 public sealed class ColorRule
@@ -120,6 +124,8 @@ public sealed class LandRange
 {
     public int Min { get; set; } = 22;
     public int Max { get; set; } = 24;
+    /// <summary>Most lands that always enter tapped; -1 uses the engine default. Preferred lands (Gates) do not count.</summary>
+    public int MaxTapped { get; set; } = -1;
 }
 
 public sealed class AssemblyWeights

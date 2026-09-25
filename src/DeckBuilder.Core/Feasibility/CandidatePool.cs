@@ -27,8 +27,15 @@ public sealed class Candidate
     public required double PipPenalty { get; init; }
     public required bool HardExcluded { get; init; }
     public required IReadOnlyList<SelectorHit> Hits { get; init; }
+    /// <summary>The card's rated fit for this archetype, 0-10; -1 when the card is not rated.</summary>
+    public int RatedFit { get; init; } = -1;
 
     public Card Card => Owned.Card;
+
+    public bool IsRated => RatedFit >= 0;
+
+    /// <summary>What picks compare: the rated fit when there is one, otherwise the selector fit.</summary>
+    public double Value => IsRated ? RatedFit : Fit;
 
     public bool HasGroup(SelectorGroup group)
     {
@@ -102,6 +109,7 @@ public sealed class CandidatePool
                 PipPenalty = pipPenalty,
                 HardExcluded = hardExcluded,
                 Hits = hits,
+                RatedFit = card.FitFor(archetype.Ordinal),
             };
 
             if (card.IsLand) lands.Add(candidate);

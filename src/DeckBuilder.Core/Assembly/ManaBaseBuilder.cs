@@ -23,7 +23,7 @@ public static class ManaBaseBuilder
         var archetype = unit.Archetype;
         index.TryGetTagId(TagKeys.EntersTapped, out var entersTapped);
 
-        var scored = new List<(Candidate Candidate, double Score)>();
+        var scored = new List<(Candidate Candidate, double Score, bool Tapped, bool Preferred)>();
         foreach (var c in pool.Lands)
         {
             var card = c.Card;
@@ -32,21 +32,28 @@ public static class ManaBaseBuilder
             var eligible = preferred || (unit.ColorCount >= 2 && produced >= 2);
             if (!eligible) continue;
             var score = 2.0 * produced + (preferred ? archetype.LandPreferenceBonus : 0);
-            if (entersTapped >= 0 && card.HasTag(entersTapped)) score -= settings.EnterTappedPenalty;
-            scored.Add((c, score));
+            var tapped = entersTapped >= 0 && card.HasTag(entersTapped);
+            if (tapped) score -= settings.EnterTappedPenalty;
+            scored.Add((c, score, tapped, preferred));
         }
+
+        // Tapped duals beat basics on colors but slow the deck down: past the cap, basics take the slot.
+        var maxTapped = archetype.Lands.MaxTapped >= 0 ? archetype.Lands.MaxTapped : settings.MaxTappedLands;
+        var tappedCopies = 0;
 
         var nonbasics = new List<DeckEntry>();
         var nonbasicCopies = 0;
         var limit = Math.Max(0, landCount - settings.NonbasicReserve);
-        foreach (var (candidate, score) in scored
+        foreach (var (candidate, score, tapped, preferred) in scored
                      .OrderByDescending(s => s.Score)
                      .ThenBy(s => s.Candidate.Card.PopularityKey)
                      .ThenBy(s => s.Candidate.Card.Name, StringComparer.Ordinal))
         {
             if (nonbasicCopies >= limit) break;
             var take = Math.Min(candidate.MaxCopies, limit - nonbasicCopies);
+            if (tapped && !preferred) take = Math.Min(take, maxTapped - tappedCopies);
             if (take <= 0) continue;
+            if (tapped && !preferred) tappedCopies += take;
             var entry = new DeckEntry
             {
                 Card = candidate.Card,

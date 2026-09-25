@@ -34,6 +34,12 @@ public sealed class IndexDocument
     public string[] FaceType { get; set; } = [];
     public int[] TagOff { get; set; } = [];
     public int[] TagVal { get; set; } = [];
+    /// <summary>Card rating 0-10, -1 when unrated; empty in an index built without ratings.</summary>
+    public int[] Rating { get; set; } = [];
+    /// <summary>Archetype ids of the fit columns.</summary>
+    public string[] FitKeys { get; set; } = [];
+    /// <summary>Fit 0-10 per card and archetype, row-major (Count × FitKeys.Length), -1 when unrated; empty without ratings.</summary>
+    public int[] Fit { get; set; } = [];
 
     public const int TagIdShift = 12;
     public const int RuleIdShift = 2;
@@ -75,6 +81,14 @@ public sealed class IndexDocument
         var faceCost = new List<string>();
         var faceType = new List<string>();
         var tagVal = new List<int>();
+        var stride = FitKeys.Length;
+        var rated = Rating.Length == Count;
+        if (rated)
+        {
+            doc.Rating = new int[n];
+            doc.FitKeys = FitKeys;
+            doc.Fit = new int[n * stride];
+        }
         for (var k = 0; k < n; k++)
         {
             var i = ids[k];
@@ -104,6 +118,11 @@ public sealed class IndexDocument
             }
             doc.TagOff[k] = tagVal.Count;
             for (var t = TagOff[i]; t < TagOff[i + 1]; t++) tagVal.Add(TagVal[t]);
+            if (rated)
+            {
+                doc.Rating[k] = Rating[i];
+                Array.Copy(Fit, i * stride, doc.Fit, k * stride, stride);
+            }
         }
         doc.FaceOff[n] = faceName.Count;
         doc.TagOff[n] = tagVal.Count;

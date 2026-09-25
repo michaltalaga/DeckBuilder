@@ -124,6 +124,9 @@ public static class Texts
     public static string EntryReason(DeckEntry e, CardIndex index, Language lang)
     {
         var sb = new StringBuilder();
+        if (e.RatedFit >= 0 && e.Role != DeckRole.Land)
+            sb.Append(lang == Language.Pl ? "dopasowanie " : "fit ").Append(e.RatedFit).Append("/10, ")
+              .Append(lang == Language.Pl ? "siła " : "strength ").Append(e.Card.Rating).Append("/10 · ");
         var groups = e.Hits.Where(h => h.Group != SelectorGroup.Avoid).GroupBy(h => h.Group).OrderBy(g => g.Key).ToList();
         if (groups.Count > 0)
         {

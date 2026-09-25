@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using DeckBuilder.Core.Index;
 using DeckBuilder.Core.Model;
 using DeckBuilder.DataBuild.Config;
+using DeckBuilder.DataBuild.Rating;
 using DeckBuilder.DataBuild.Scryfall;
 using DeckBuilder.DataBuild.Tagging;
 
@@ -39,6 +40,8 @@ public sealed class BuildReport
     /// <summary>MTG Arena card ids mapped to an indexed card, and how many of them are "A-" rebalances mapped by name.</summary>
     public int ArenaIds { get; set; }
     public int ArenaIdsFromRebalanced { get; set; }
+    /// <summary>Indexed cards with a rating from config/card-ratings.jsonl.</summary>
+    public int RatedCards { get; set; }
     public TimeSpan Elapsed { get; set; }
 }
 
@@ -141,6 +144,16 @@ public sealed class IndexBuilder
             }
         }
         _log.WriteLine($"tags: {report.RuleHits} rule hits, {report.TaggerHits} community hits, {report.CardsWithTags} cards tagged");
+
+        var ratings = RatingsFile.Load(RatingsFile.PathIn(_options.ConfigDir));
+        foreach (var card in cardsList)
+        {
+            if (!ratings.TryGetValue(card.OracleId, out var rating)) continue;
+            card.Rating = rating.Rating;
+            card.Fit = rating.Fit;
+            report.RatedCards++;
+        }
+        _log.WriteLine($"ratings: {report.RatedCards} of {cardsList.Count} cards rated ({ratings.Count} in {RatingsFile.FileName})");
         if (report.ImageUrlChecked > 0 && report.ImageUrlMismatches > report.ImageUrlChecked / 200)
             throw new InvalidOperationException($"Scryfall image URL pattern changed: {report.ImageUrlMismatches} of {report.ImageUrlChecked} canonical printings do not match.");
 

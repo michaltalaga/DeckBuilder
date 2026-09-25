@@ -8,7 +8,8 @@ namespace DeckBuilder.DataBuild.Build;
 /// <summary>Serializes processed cards into the versioned static index folder and writes the manifest.</summary>
 public static class IndexWriter
 {
-    public static IndexDocument ToDocument(IReadOnlyList<ProcessedCard> cards)
+    /// <summary>The card columns; rating columns (one fit column per <paramref name="fitKeys"/> entry) only when some card is rated.</summary>
+    public static IndexDocument ToDocument(IReadOnlyList<ProcessedCard> cards, IReadOnlyList<string>? fitKeys = null)
     {
         var n = cards.Count;
         var doc = new IndexDocument
@@ -78,6 +79,21 @@ public static class IndexWriter
         doc.FaceCost = faceCost.ToArray();
         doc.FaceType = faceType.ToArray();
         doc.TagVal = tagVal.ToArray();
+
+        if (fitKeys is { Count: > 0 } && cards.Any(c => c.Rating >= 0))
+        {
+            var stride = fitKeys.Count;
+            doc.Rating = new int[n];
+            doc.FitKeys = fitKeys.ToArray();
+            doc.Fit = new int[n * stride];
+            for (var i = 0; i < n; i++)
+            {
+                var c = cards[i];
+                doc.Rating[i] = c.Rating;
+                for (var a = 0; a < stride; a++)
+                    doc.Fit[i * stride + a] = c.Rating >= 0 && c.Fit is { } fit && fit.TryGetValue(fitKeys[a], out var v) ? v : -1;
+            }
+        }
         return doc;
     }
 
@@ -144,7 +160,7 @@ public static class IndexWriter
     /// <summary>Writes cards.bin.gz, meta.json, printing-ids.bin, arena-ids.bin and shards under a content-hashed version folder, then manifest.json.</summary>
     public static async Task<WrittenIndex> WriteAsync(string outDir, IReadOnlyList<ProcessedCard> cards, IReadOnlyList<PrintingRecord> printings, ArenaIdMap arenaIds, IndexMeta meta, bool keepOld, CancellationToken ct)
     {
-        var doc = ToDocument(cards);
+        var doc = ToDocument(cards, meta.Archetypes.Select(a => a.Id).ToArray());
         var shards = BuildShards(cards, printings);
         var blob = PrintingIdBlob(cards);
         var arenaBlob = arenaIds.ToBytes();

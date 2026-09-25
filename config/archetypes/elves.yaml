@@ -23,4 +23,4 @@ quotas:
   - { tag: mana-dork, min: 6, priority: 2 }
   - { tag: elf-payoff, min: 4, priority: 2 }
 curve: { "1": 10, "2": 12, "3": 8, "4": 4, "5+": 2 }
-lands: { min: 20, max: 22 }
+lands: { min: 20, max: 22, maxTapped: 3 }

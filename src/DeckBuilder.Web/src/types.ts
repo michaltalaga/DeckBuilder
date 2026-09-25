@@ -148,6 +148,8 @@ export interface DeckDto {
   colors: string;
   feasibility: number;
   coherence: number;
+  /** 0-100: how good the built deck is; the ranking order. */
+  strength: number;
   totalCards: number;
   landCount: number;
   averageMv: number;

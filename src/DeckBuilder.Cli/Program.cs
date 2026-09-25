@@ -6,6 +6,8 @@ using DeckBuilder.Core.Model;
 using DeckBuilder.Core.Reporting;
 using DeckBuilder.Core.Workflow;
 using DeckBuilder.DataBuild.Build;
+using DeckBuilder.DataBuild.Config;
+using DeckBuilder.DataBuild.Rating;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
@@ -46,7 +48,69 @@ buildCommand.SetAction(async (parseResult, ct) =>
     Console.WriteLine($"arena ids: {report.ArenaIds} mapped ({report.ArenaIdsFromRebalanced} rebalanced A- cards mapped by name)");
     return 0;
 });
-var dataCommand = new Command("data", "Card index maintenance") { buildCommand };
+// data rate
+var rateCollectionOption = new Option<string?>("--collection") { Description = "Rate only the cards of this collection export (any supported format); default: every card on MTG Arena" };
+var rateBatchOption = new Option<int>("--batch") { Description = "Cards per Claude call", DefaultValueFactory = _ => 40 };
+var rateParallelOption = new Option<int>("--parallel") { Description = "Claude calls at a time", DefaultValueFactory = _ => 3 };
+var rateLimitOption = new Option<int>("--limit") { Description = "Most cards to rate in this run", DefaultValueFactory = _ => int.MaxValue };
+var rateForceOption = new Option<bool>("--force") { Description = "Rate cards again even when config/card-ratings.jsonl has them" };
+var rateModelOption = new Option<string>("--model") { Description = "Claude model alias or name", DefaultValueFactory = _ => "opus" };
+var rateEffortOption = new Option<string>("--effort") { Description = "low, medium, high, xhigh or max", DefaultValueFactory = _ => "medium" };
+var rateClaudeOption = new Option<string>("--claude") { Description = "Path of the claude executable", DefaultValueFactory = _ => "claude" };
+var rateCommand = new Command("rate", "Rate cards for constructed play and archetype fit with the Claude Code CLI (your Claude subscription); results go to config/card-ratings.jsonl")
+{
+    configOption, cacheOption, rateCollectionOption, rateBatchOption, rateParallelOption, rateLimitOption, rateForceOption, rateModelOption, rateEffortOption, rateClaudeOption,
+};
+rateCommand.SetAction(async (parseResult, ct) =>
+{
+    var configDir = parseResult.GetValue(configOption)!;
+    var config = ConfigLoader.Load(configDir);
+    var pool = await CardRater.LoadCardsAsync(parseResult.GetValue(cacheOption)!, Console.Out, ct);
+    IReadOnlyList<CollectionRow>? rows = null;
+    if (parseResult.GetValue(rateCollectionOption) is { } collectionPath)
+    {
+        var parsed = ProviderDetector.Parse(await File.ReadAllTextAsync(collectionPath, ct));
+        if (parsed.Error is not null)
+        {
+            Console.Error.WriteLine($"could not read the collection: {parsed.Error}");
+            return 2;
+        }
+        rows = parsed.Rows;
+    }
+    var candidates = CardRater.SelectCandidates(pool, rows);
+
+    var model = parseResult.GetValue(rateModelOption)!;
+    var cli = new ClaudeCli(new ClaudeCliOptions { Command = parseResult.GetValue(rateClaudeOption)!, Model = model, Effort = parseResult.GetValue(rateEffortOption)! });
+    // The CLI runs outside the repository so no project instructions or settings reach the prompt.
+    var workDir = Directory.CreateTempSubdirectory("deckbuilder-rate-").FullName;
+    var systemFile = Path.Combine(workDir, "system.txt");
+    await File.WriteAllTextAsync(systemFile, RatingPrompt.System(config.Archetypes), ct);
+    var schema = RatingPrompt.Schema(config.Archetypes);
+
+    var rater = new CardRater(new RateOptions
+    {
+        ConfigDir = configDir,
+        CacheDir = parseResult.GetValue(cacheOption)!,
+        BatchSize = parseResult.GetValue(rateBatchOption),
+        Parallel = parseResult.GetValue(rateParallelOption),
+        Limit = parseResult.GetValue(rateLimitOption),
+        Force = parseResult.GetValue(rateForceOption),
+        Model = model,
+    }, Console.Out);
+    var report = await rater.RunAsync(candidates, config.Archetypes, (input, token) => cli.RunAsync(systemFile, schema, input, workDir, token), ct);
+    try { Directory.Delete(workDir, recursive: true); } catch (IOException) { }
+
+    Console.WriteLine($"rated {report.Rated} of {report.Queued} queued cards ({report.AlreadyRated} were already rated); {report.Missing} missing from answers, {report.FailedBatches} failed batches");
+    if (report.StoppedBecause is not null)
+    {
+        Console.Error.WriteLine($"stopped: {report.StoppedBecause}");
+        return 1;
+    }
+    Console.WriteLine("run `data build --offline` to put the ratings into the index");
+    return report.FailedBatches == 0 ? 0 : 1;
+});
+
+var dataCommand = new Command("data", "Card index maintenance") { buildCommand, rateCommand };
 
 // card <name>
 var nameArgument = new Argument<string>("name") { Description = "Card name" };
@@ -116,7 +180,8 @@ suggestCommand.SetAction(async (parseResult, ct) =>
     var engine = new DeckEngine(index);
     var result = engine.AnalyzeAll(collection, format, parseResult.GetValue(topOption));
     Console.WriteLine();
-    Console.WriteLine(MarkdownReportRenderer.RenderRanking(result.Ranked, index, lang));
+    Console.WriteLine(MarkdownReportRenderer.RenderRanking(result.Ranked, index, lang, result.Strength));
+    if (result.Merged.Count > 0) Console.WriteLine($"dropped, second color barely used: {string.Join(", ", result.Merged)}");
 
     var outDir = parseResult.GetValue(reportOutOption);
     if (outDir is not null) Directory.CreateDirectory(outDir);
@@ -132,7 +197,7 @@ suggestCommand.SetAction(async (parseResult, ct) =>
         await File.WriteAllTextAsync(Path.Combine(outDir, deck.Id + ".md"), markdown, ct);
         await File.WriteAllTextAsync(Path.Combine(outDir, deck.Id + ".moxfield.txt"), DeckExporter.Export(deck, ExportFormat.Moxfield), ct);
         await File.WriteAllTextAsync(Path.Combine(outDir, deck.Id + ".archidekt.txt"), DeckExporter.Export(deck, ExportFormat.Archidekt), ct);
-        Console.WriteLine($"{deck.Id}: feasibility {f.Score:0.0}, coherence {deck.Coherence.Total:0.0}, {deck.TotalCards} cards, {deck.Warnings.Count} warnings -> {outDir}");
+        Console.WriteLine($"{deck.Id}: strength {deck.Strength:0.0}, feasibility {f.Score:0.0}, coherence {deck.Coherence.Total:0.0}, {deck.TotalCards} cards, {deck.Warnings.Count} warnings -> {outDir}");
     }
     return 0;
 });

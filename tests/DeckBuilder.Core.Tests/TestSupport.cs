@@ -118,9 +118,19 @@ public static class Synthetic
             Settings = Config.Settings,
             CardCount = all.Count,
         };
-        var doc = IndexWriter.ToDocument(all);
+        var doc = IndexWriter.ToDocument(all, Config.Archetypes.Select(a => a.Id).ToArray());
         doc.Version = "test";
         return CardIndex.Build(doc, meta);
+    }
+
+    /// <summary>Rates the card: <paramref name="rating"/> overall, the given archetype fits, <paramref name="otherFit"/> for every other archetype.</summary>
+    public static ProcessedCard Rated(this ProcessedCard card, int rating, int otherFit, params (string Archetype, int Fit)[] fit)
+    {
+        var fits = Config.Archetypes.ToDictionary(a => a.Id, _ => otherFit, StringComparer.Ordinal);
+        foreach (var (archetype, value) in fit) fits[archetype] = value;
+        card.Rating = rating;
+        card.Fit = fits;
+        return card;
     }
 
     public static List<CollectionRow> Rows(params (string Name, int Qty)[] cards)

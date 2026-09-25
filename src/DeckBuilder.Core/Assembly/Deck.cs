@@ -49,6 +49,8 @@ public sealed class DeckEntry
     public required OwnedCard? Owned { get; init; }
     public required DeckRole Role { get; init; }
     public required double Fit { get; init; }
+    /// <summary>The card's rated fit for the archetype, 0-10; -1 when not rated.</summary>
+    public int RatedFit { get; init; } = -1;
     public required IReadOnlyList<SelectorHit> Hits { get; init; }
     public int Copies { get; internal set; }
     public List<PickExplanation> Picks { get; } = new();
@@ -97,6 +99,8 @@ public sealed class Deck
     public required IReadOnlyList<(Quota Quota, int Have)> QuotaStatus { get; init; }
     public required IReadOnlyList<DeckWarning> Warnings { get; init; }
     public CoherenceResult Coherence { get; internal set; } = new() { Total = 0, Synergy = 0, EngineDensity = 0, CurveFit = 0, ManaQuality = 0 };
+    /// <summary>0-100 measure of how good the deck is; ranks the suggestions (see <see cref="DeckAssembler.Strength"/>).</summary>
+    public double Strength { get; internal set; }
 
     public string Id => Unit.Id;
 

@@ -20,7 +20,8 @@ public sealed class DeckAssembler
         _settings = settings;
     }
 
-    public Deck Build(FeasibilityResult feasibility, Format? format = null)
+    /// <summary>Builds the deck; without <paramref name="explain"/> the picks list no runners-up (the same cards, several times faster, for ranking).</summary>
+    public Deck Build(FeasibilityResult feasibility, Format? format = null, bool explain = true)
     {
         var unit = feasibility.Unit;
         var archetype = unit.Archetype;
@@ -28,13 +29,13 @@ public sealed class DeckAssembler
         var landRange = archetype.Lands;
 
         var landCount = Math.Clamp(23, landRange.Min, landRange.Max);
-        var selection = SelectSpells(pool, archetype, DeckSize - landCount);
+        var selection = SelectSpells(pool, archetype, DeckSize - landCount, explain);
         var computed = (int)Math.Round(_settings.Assembly.LandIntercept + _settings.Assembly.LandSlope * selection.AverageMv, MidpointRounding.AwayFromZero);
         var finalLands = Math.Clamp(computed, landRange.Min, landRange.Max);
         if (finalLands != landCount && selection.TotalCopies > 0)
         {
             landCount = finalLands;
-            selection = SelectSpells(pool, archetype, DeckSize - landCount);
+            selection = SelectSpells(pool, archetype, DeckSize - landCount, explain);
         }
 
         var padded = DeckSize - landCount - selection.TotalCopies;
@@ -64,7 +65,35 @@ public sealed class DeckAssembler
 
         DeckValidator.Validate(deck, format);
         deck.Coherence = CoherenceScorer.Score(deck, _settings.Coherence);
+        deck.Strength = Strength(deck, _settings.Assembly);
         return deck;
+    }
+
+    /// <summary>
+    /// 0-100: ten times the average fit of the nonland slots (rated fit, else the selector fit capped at 10; padding basics count 0),
+    /// minus a penalty per color short of sources for its double-pip cards.
+    /// </summary>
+    public static double Strength(Deck deck, AssemblySettings settings)
+    {
+        var slots = deck.SpellCopies + deck.PaddedBasics;
+        if (slots == 0) return 0;
+        var sum = 0.0;
+        foreach (var e in deck.Spells) sum += e.Copies * (e.RatedFit >= 0 ? e.RatedFit : Math.Clamp(e.Fit, 0, 10));
+        var fewSources = deck.Warnings.Count(w => w.Kind == WarningKind.FewSources);
+        return Math.Round(Math.Max(0, 10.0 * sum / slots - settings.FewSourcesPenalty * fewSources), 1);
+    }
+
+    /// <summary>Spell copies that need the unit's least-used color (a colored or hybrid pip of it); the whole deck for mono-color units.</summary>
+    public static int MinorColorCopies(Deck deck)
+    {
+        var min = int.MaxValue;
+        foreach (var color in Colors.Each(deck.Unit.Colors))
+        {
+            var n = 0;
+            foreach (var e in deck.Spells) if (e.Card.Cost.PipWeight(color) > 0) n += e.Copies;
+            min = Math.Min(min, n);
+        }
+        return deck.Unit.ColorCount <= 1 || min == int.MaxValue ? deck.SpellCopies : min;
     }
 
     public static int BucketOf(Card card, int xSpellMv)
@@ -84,7 +113,7 @@ public sealed class DeckAssembler
         public required List<DeckWarning> Warnings { get; init; }
     }
 
-    internal Selection SelectSpells(CandidatePool pool, ArchetypeDefinition archetype, int slots)
+    internal Selection SelectSpells(CandidatePool pool, ArchetypeDefinition archetype, int slots, bool explain = true)
     {
         var candidates = pool.Spells;
         var n = candidates.Count;
@@ -133,7 +162,7 @@ public sealed class DeckAssembler
                 if (tier == int.MaxValue) continue;
 
                 var curveGain = actual[buckets[i]] < target[buckets[i]] ? 1.0 : -0.5 * (actual[buckets[i]] - target[buckets[i]] + 1);
-                var fitPart = tier == 0 ? weights.Archetype * (c.Fit + c.PipPenalty) : 0.0;
+                var fitPart = FitPart(c, tier, weights);
                 var score = fitPart + weights.Quota * quotaPart + weights.Curve * curveGain - weights.Dup * copies[i];
                 scores[i] = score;
                 tiers[i] = tier;
@@ -156,16 +185,19 @@ public sealed class DeckAssembler
                 quotaHave[q]++;
             }
 
+            // The best few of the same tier, by insertion into a short list: a full sort per pick dominated the build time.
             runnerBuffer.Clear();
-            for (var i = 0; i < n; i++)
-                if (i != best && tiers[i] == bestTier) runnerBuffer.Add((i, scores[i]));
-            var runners = runnerBuffer
-                .OrderByDescending(r => r.Score)
-                .ThenBy(r => candidates[r.Index].Card.PopularityKey)
-                .ThenBy(r => candidates[r.Index].Card.Name, StringComparer.Ordinal)
-                .Take(_settings.Assembly.RunnersUp)
-                .Select(r => new RunnerUp(candidates[r.Index].Card, Math.Round(r.Score, 2)))
-                .ToArray();
+            var runnersWanted = explain ? _settings.Assembly.RunnersUp : 0;
+            for (var i = 0; i < n && runnersWanted > 0; i++)
+            {
+                if (i == best || tiers[i] != bestTier) continue;
+                var at = runnerBuffer.Count;
+                while (at > 0 && RunnerBefore(i, scores[i], runnerBuffer[at - 1].Index, runnerBuffer[at - 1].Score)) at--;
+                if (at >= runnersWanted) continue;
+                runnerBuffer.Insert(at, (i, scores[i]));
+                if (runnerBuffer.Count > runnersWanted) runnerBuffer.RemoveAt(runnersWanted);
+            }
+            var runners = runnerBuffer.Select(r => new RunnerUp(candidates[r.Index].Card, Math.Round(r.Score, 2))).ToArray();
 
             var quotaPartChosen = 0.0;
             foreach (var p in quotasAdvanced) quotaPartChosen += p.Quota.Priority;
@@ -180,6 +212,7 @@ public sealed class DeckAssembler
                     Owned = chosen.Owned,
                     Role = RoleOf(chosen, kind),
                     Fit = chosen.Fit,
+                    RatedFit = chosen.RatedFit,
                     Hits = chosen.Hits,
                 };
                 entries[best] = entry;
@@ -191,7 +224,7 @@ public sealed class DeckAssembler
                 CopyIndex = copies[best] + 1,
                 Kind = kind,
                 Score = Math.Round(scores[best], 2),
-                FitPart = Math.Round(bestTier == 0 ? weights.Archetype * (chosen.Fit + chosen.PipPenalty) : 0, 2),
+                FitPart = Math.Round(FitPart(chosen, bestTier, weights), 2),
                 QuotaPart = Math.Round(weights.Quota * quotaPartChosen, 2),
                 CurvePart = Math.Round(weights.Curve * curveGainChosen, 2),
                 DupPart = Math.Round(-weights.Dup * copies[best], 2),
@@ -205,6 +238,16 @@ public sealed class DeckAssembler
             actual[chosenBucket]++;
             total++;
             if (kind == PickKind.Filler) fillerCopies++;
+        }
+
+        // Runner-up order: higher score, then more popular, then ordinal name.
+        bool RunnerBefore(int a, double scoreA, int b, double scoreB)
+        {
+            if (scoreA != scoreB) return scoreA > scoreB;
+            var pa = candidates[a].Card.PopularityKey;
+            var pb = candidates[b].Card.PopularityKey;
+            if (pa != pb) return pa < pb;
+            return string.CompareOrdinal(candidates[a].Card.Name, candidates[b].Card.Name) < 0;
         }
 
         var warnings = new List<DeckWarning>();
@@ -233,8 +276,17 @@ public sealed class DeckAssembler
         };
     }
 
+    /// <summary>Primary picks and rated fillers weigh their fit; unrated fillers compete on curve and popularity only.</summary>
+    private static double FitPart(Candidate c, int tier, AssemblyWeights weights)
+        => tier == 0 || c.IsRated ? weights.Archetype * (c.Value + c.PipPenalty) : 0.0;
+
     private int Tier(Candidate c, double quotaPart)
     {
+        if (c.IsRated)
+        {
+            if (c.RatedFit >= _settings.Assembly.RatedFitFloor || quotaPart > 0) return 0;
+            return c.RatedFit > 0 ? 1 : int.MaxValue;
+        }
         if (c.Fit > 0 || quotaPart > 0) return 0;
         if (c.Fit < 0) return int.MaxValue;
         var card = c.Card;
@@ -255,10 +307,11 @@ public sealed class DeckAssembler
         return selector.Matches(candidate.Card);
     }
 
-    /// <summary>Higher score wins; ties go to the more popular card, then to the ordinal-first name.</summary>
+    /// <summary>Higher score wins; ties go to the higher-rated card, then the more popular one, then the ordinal-first name.</summary>
     private static bool Better(Candidate a, Candidate b, double scoreA, double scoreB)
     {
         if (scoreA != scoreB) return scoreA > scoreB;
+        if (a.Card.Rating != b.Card.Rating) return a.Card.Rating > b.Card.Rating;
         var pa = a.Card.PopularityKey;
         var pb = b.Card.PopularityKey;
         if (pa != pb) return pa < pb;

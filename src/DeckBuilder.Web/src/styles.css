@@ -1265,6 +1265,10 @@ a.btn {
   background: var(--surface);
 }
 
+.deck-search {
+  flex: 1 1 240px;
+}
+
 .search-box:focus-within {
   outline: 2px solid var(--primary);
   outline-offset: 1px;

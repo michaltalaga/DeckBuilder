@@ -6,6 +6,7 @@ using DeckBuilder.DataBuild.Config;
 using DeckBuilder.DataBuild.Rating;
 using DeckBuilder.DataBuild.Scryfall;
 using DeckBuilder.DataBuild.Tagging;
+using DeckBuilder.DataBuild.Themes;
 
 namespace DeckBuilder.DataBuild.Build;
 
@@ -42,6 +43,8 @@ public sealed class BuildReport
     public int ArenaIdsFromRebalanced { get; set; }
     /// <summary>Indexed cards with a rating from config/card-ratings.jsonl.</summary>
     public int RatedCards { get; set; }
+    /// <summary>Themes derived from card data (see ThemeBuilder).</summary>
+    public int Themes { get; set; }
     public TimeSpan Elapsed { get; set; }
 }
 
@@ -154,6 +157,12 @@ public sealed class IndexBuilder
             report.RatedCards++;
         }
         _log.WriteLine($"ratings: {report.RatedCards} of {cardsList.Count} cards rated ({ratings.Count} in {RatingsFile.FileName})");
+
+        var taggerIndex = tagsPath.Length > 0 && File.Exists(tagsPath) ? await TaggerIndex.LoadAsync(tagsPath, ct) : null;
+        var themes = ThemeBuilder.Build(cardsList, config, taggerIndex);
+        report.Themes = themes.Archetypes.Count;
+        foreach (var kind in themes.Archetypes.GroupBy(a => a.Theme!.Kind).OrderBy(g => g.Key, StringComparer.Ordinal))
+            _log.WriteLine($"themes: {kind.Count()} {kind.Key} ({string.Join(", ", kind.Take(12).Select(a => a.Name.En))}{(kind.Count() > 12 ? ", ..." : "")})");
         if (report.ImageUrlChecked > 0 && report.ImageUrlMismatches > report.ImageUrlChecked / 200)
             throw new InvalidOperationException($"Scryfall image URL pattern changed: {report.ImageUrlMismatches} of {report.ImageUrlChecked} canonical printings do not match.");
 
@@ -161,10 +170,10 @@ public sealed class IndexBuilder
         {
             ScryfallUpdatedAt = updatedAt,
             BuiltAt = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
-            Tags = config.Tags,
-            Rules = config.Rules,
+            Tags = [.. config.Tags, .. themes.Tags],
+            Rules = [.. config.Rules, .. themes.Rules],
             Formats = Formats.Keys,
-            Archetypes = config.Archetypes,
+            Archetypes = [.. config.Archetypes, .. themes.Archetypes],
             Settings = config.Settings,
         };
         var arenaIds = IndexWriter.BuildArenaIds(cardsList, processor.ArenaPrintings, out var viaRebalanced);

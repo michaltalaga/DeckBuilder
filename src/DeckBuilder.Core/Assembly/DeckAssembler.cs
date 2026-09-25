@@ -65,22 +65,41 @@ public sealed class DeckAssembler
 
         DeckValidator.Validate(deck, format);
         deck.Coherence = CoherenceScorer.Score(deck, _settings.Coherence);
-        deck.Strength = Strength(deck, _settings.Assembly);
+        LinkDeck(deck);
         return deck;
     }
 
     /// <summary>
-    /// 0-100: ten times the average fit of the nonland slots (rated fit, else the selector fit capped at 10; padding basics count 0),
-    /// minus a penalty per color short of sources for its double-pip cards.
+    /// How the deck's cards work together: in every theme, each member pairs with each payoff (a Cat with every card that rewards
+    /// Cats, a lifelink card with every lifegain payoff). Gives every entry its links, and the deck its links per card and its
+    /// synergy, 0-100 = 100 × links per card / (links per card + SynergyHalf).
     /// </summary>
-    public static double Strength(Deck deck, AssemblySettings settings)
+    public void LinkDeck(Deck deck)
     {
-        var slots = deck.SpellCopies + deck.PaddedBasics;
-        if (slots == 0) return 0;
-        var sum = 0.0;
-        foreach (var e in deck.Spells) sum += e.Copies * (e.RatedFit >= 0 ? e.RatedFit : Math.Clamp(e.Fit, 0, 10));
-        var fewSources = deck.Warnings.Count(w => w.Kind == WarningKind.FewSources);
-        return Math.Round(Math.Max(0, 10.0 * sum / slots - settings.FewSourcesPenalty * fewSources), 1);
+        var themes = _index.Themes.Count;
+        var members = new int[themes];
+        var payoffs = new int[themes];
+        foreach (var e in deck.Spells)
+            foreach (var l in e.Card.ThemeLinks) (l.Payoff ? payoffs : members)[l.Theme] += e.Copies;
+
+        var pairs = 0L;
+        foreach (var e in deck.Spells)
+        {
+            var links = new List<ThemeLinkCount>();
+            foreach (var l in e.Card.ThemeLinks)
+            {
+                // A Cat that rewards Cats does not reward itself.
+                var others = l.Payoff ? members[l.Theme] : payoffs[l.Theme];
+                if (e.Card.ThemeLinks.Contains(new ThemeLink(l.Theme, !l.Payoff))) others -= e.Copies;
+                if (others <= 0) continue;
+                links.Add(new ThemeLinkCount(l.Theme, l.Payoff, others));
+                pairs += (long)e.Copies * others;
+            }
+            e.Links = links;
+        }
+        var perCard = deck.SpellCopies == 0 ? 0 : pairs / (double)deck.SpellCopies;
+        deck.LinksPerCard = Math.Round(perCard, 1);
+        deck.Synergy = Math.Round(100 * perCard / (perCard + _settings.Assembly.SynergyHalf), 1);
     }
 
     /// <summary>Spell copies that need the unit's least-used color (a colored or hybrid pip of it); the whole deck for mono-color units.</summary>
@@ -136,6 +155,16 @@ public sealed class DeckAssembler
             quotaMatches[i] = matches.ToArray();
         }
 
+        // Links to the cards already picked: a payoff gains one per member of its theme in the deck, a member one per payoff.
+        var membersIn = new int[_index.Themes.Count];
+        var payoffsIn = new int[_index.Themes.Count];
+        int LinkGain(Candidate c)
+        {
+            var gain = 0;
+            foreach (var l in c.Card.ThemeLinks) gain += l.Payoff ? membersIn[l.Theme] : payoffsIn[l.Theme];
+            return gain;
+        }
+
         var entries = new Dictionary<int, DeckEntry>();
         var order = new List<int>();
         var total = 0;
@@ -158,11 +187,12 @@ public sealed class DeckAssembler
                 foreach (var q in quotaMatches[i])
                     if (quotaHave[q] < quotas[q].Min) quotaPart += quotas[q].Priority;
 
-                var tier = Tier(c, quotaPart);
+                var linkGain = LinkGain(c);
+                var tier = Tier(c, quotaPart, linkGain);
                 if (tier == int.MaxValue) continue;
 
                 var curveGain = actual[buckets[i]] < target[buckets[i]] ? 1.0 : -0.5 * (actual[buckets[i]] - target[buckets[i]] + 1);
-                var fitPart = FitPart(c, tier, weights);
+                var fitPart = FitPart(c, tier, weights, linkGain);
                 var score = fitPart + weights.Quota * quotaPart + weights.Curve * curveGain - weights.Dup * copies[i];
                 scores[i] = score;
                 tiers[i] = tier;
@@ -178,6 +208,12 @@ public sealed class DeckAssembler
 
             var chosen = candidates[best];
             var chosenBucket = buckets[best];
+            var linkGainChosen = LinkGain(chosen);
+            foreach (var l in chosen.Card.ThemeLinks)
+            {
+                if (l.Payoff) payoffsIn[l.Theme]++;
+                else membersIn[l.Theme]++;
+            }
             var quotasAdvanced = new List<QuotaProgress>();
             foreach (var q in quotaMatches[best])
             {
@@ -212,7 +248,6 @@ public sealed class DeckAssembler
                     Owned = chosen.Owned,
                     Role = RoleOf(chosen, kind),
                     Fit = chosen.Fit,
-                    RatedFit = chosen.RatedFit,
                     Hits = chosen.Hits,
                 };
                 entries[best] = entry;
@@ -224,7 +259,7 @@ public sealed class DeckAssembler
                 CopyIndex = copies[best] + 1,
                 Kind = kind,
                 Score = Math.Round(scores[best], 2),
-                FitPart = Math.Round(FitPart(chosen, bestTier, weights), 2),
+                FitPart = Math.Round(FitPart(chosen, bestTier, weights, linkGainChosen), 2),
                 QuotaPart = Math.Round(weights.Quota * quotaPartChosen, 2),
                 CurvePart = Math.Round(weights.Curve * curveGainChosen, 2),
                 DupPart = Math.Round(-weights.Dup * copies[best], 2),
@@ -276,18 +311,13 @@ public sealed class DeckAssembler
         };
     }
 
-    /// <summary>Primary picks and rated fillers weigh their fit; unrated fillers compete on curve and popularity only.</summary>
-    private static double FitPart(Candidate c, int tier, AssemblyWeights weights)
-        => tier == 0 || c.IsRated ? weights.Archetype * (c.Value + c.PipPenalty) : 0.0;
+    /// <summary>A primary pick weighs its selector fit and the links it adds to the deck; fillers compete on curve and popularity only.</summary>
+    private double FitPart(Candidate c, int tier, AssemblyWeights weights, int linkGain)
+        => tier == 0 ? weights.Archetype * (c.Fit + c.PipPenalty + _settings.Assembly.LinkWeight * linkGain) : 0.0;
 
-    private int Tier(Candidate c, double quotaPart)
+    private int Tier(Candidate c, double quotaPart, int linkGain)
     {
-        if (c.IsRated)
-        {
-            if (c.RatedFit >= _settings.Assembly.RatedFitFloor || quotaPart > 0) return 0;
-            return c.RatedFit > 0 ? 1 : int.MaxValue;
-        }
-        if (c.Fit > 0 || quotaPart > 0) return 0;
+        if (c.Fit > 0 || quotaPart > 0 || (linkGain > 0 && c.Fit == 0)) return 0;
         if (c.Fit < 0) return int.MaxValue;
         var card = c.Card;
         var interactive = card.IsCreature || (card.Roles & (Role.Removal | Role.CheapInteraction)) != 0;
@@ -307,11 +337,10 @@ public sealed class DeckAssembler
         return selector.Matches(candidate.Card);
     }
 
-    /// <summary>Higher score wins; ties go to the higher-rated card, then the more popular one, then the ordinal-first name.</summary>
+    /// <summary>Higher score wins; ties go to the more popular card, then the ordinal-first name.</summary>
     private static bool Better(Candidate a, Candidate b, double scoreA, double scoreB)
     {
         if (scoreA != scoreB) return scoreA > scoreB;
-        if (a.Card.Rating != b.Card.Rating) return a.Card.Rating > b.Card.Rating;
         var pa = a.Card.PopularityKey;
         var pb = b.Card.PopularityKey;
         if (pa != pb) return pa < pb;

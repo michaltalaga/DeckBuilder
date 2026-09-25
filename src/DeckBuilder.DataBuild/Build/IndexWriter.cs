@@ -80,8 +80,9 @@ public static class IndexWriter
         doc.FaceType = faceType.ToArray();
         doc.TagVal = tagVal.ToArray();
 
-        if (fitKeys is { Count: > 0 } && cards.Any(c => c.Rating >= 0))
+        if (cards.Any(c => c.Rating >= 0))
         {
+            fitKeys ??= [];
             var stride = fitKeys.Count;
             doc.Rating = new int[n];
             doc.FitKeys = fitKeys.ToArray();
@@ -160,7 +161,8 @@ public static class IndexWriter
     /// <summary>Writes cards.bin.gz, meta.json, printing-ids.bin, arena-ids.bin and shards under a content-hashed version folder, then manifest.json.</summary>
     public static async Task<WrittenIndex> WriteAsync(string outDir, IReadOnlyList<ProcessedCard> cards, IReadOnlyList<PrintingRecord> printings, ArenaIdMap arenaIds, IndexMeta meta, bool keepOld, CancellationToken ct)
     {
-        var doc = ToDocument(cards, meta.Archetypes.Select(a => a.Id).ToArray());
+        // Ratings carry a fit for the plans only; themes are judged by rating and membership.
+        var doc = ToDocument(cards, meta.Archetypes.Where(a => a.Theme is null).Select(a => a.Id).ToArray());
         var shards = BuildShards(cards, printings);
         var blob = PrintingIdBlob(cards);
         var arenaBlob = arenaIds.ToBytes();

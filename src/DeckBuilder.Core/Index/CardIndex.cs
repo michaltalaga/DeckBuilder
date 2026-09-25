@@ -40,6 +40,9 @@ public sealed class CardIndex
     /// <summary>True when at least one card carries a rating from config/card-ratings.jsonl.</summary>
     public bool HasRatings { get; private init; }
 
+    /// <summary>The theme archetypes, numbered as <see cref="ThemeLink.Theme"/>.</summary>
+    public IReadOnlyList<ArchetypeDefinition> Themes { get; private init; } = [];
+
     public IReadOnlyDictionary<Color, Card> Basics => _basics;
 
     public IEnumerable<KeyValuePair<string, int[]>> NameEntries => _byName;
@@ -79,11 +82,10 @@ public sealed class CardIndex
     {
         if (doc.Schema != IndexDocument.CurrentSchema) throw new InvalidDataException($"Unsupported index schema {doc.Schema}.");
         var n = doc.Count;
-        for (var a = 0; a < meta.Archetypes.Length; a++) meta.Archetypes[a].Ordinal = a;
         var rated = doc.Rating.Length == n;
         var stride = doc.FitKeys.Length;
-        // Fit columns follow the rating file's archetypes; map them onto the meta order (a new archetype stays unrated).
-        var fitColumn = meta.Archetypes.Select(a => Array.IndexOf(doc.FitKeys, a.Id)).ToArray();
+        // Cards keep the fit columns as stored; each archetype learns its column (a theme, or an archetype added since, has none).
+        foreach (var a in meta.Archetypes) a.FitColumn = Array.IndexOf(doc.FitKeys, a.Id);
         var cards = new Card[n];
         var byName = new Dictionary<string, List<int>>(n, StringComparer.Ordinal);
         var byFace = new Dictionary<string, List<int>>(n / 8, StringComparer.Ordinal);
@@ -110,12 +112,7 @@ public sealed class CardIndex
             }
 
             var rating = rated ? doc.Rating[i] : -1;
-            var fit = Array.Empty<int>();
-            if (rating >= 0)
-            {
-                fit = new int[fitColumn.Length];
-                for (var a = 0; a < fit.Length; a++) fit[a] = fitColumn[a] < 0 ? -1 : doc.Fit[i * stride + fitColumn[a]];
-            }
+            var fit = rating >= 0 && stride > 0 ? doc.Fit.AsSpan(i * stride, stride).ToArray() : Array.Empty<int>();
 
             var card = new Card
             {
@@ -151,9 +148,31 @@ public sealed class CardIndex
             }
         }
 
-        var index = new CardIndex(meta, cards, Freeze(byName), Freeze(byFace)) { HasRatings = cards.Any(c => c.IsRated) };
+        var themes = meta.Archetypes.Where(a => a.Theme is not null).ToArray();
+        var index = new CardIndex(meta, cards, Freeze(byName), Freeze(byFace)) { HasRatings = cards.Any(c => c.IsRated), Themes = themes };
         RoleDeriver.Apply(index);
+        LinkThemes(index, themes);
         return index;
+    }
+
+    /// <summary>Gives every card its theme links from its theme tags (members and payoffs of each theme).</summary>
+    private static void LinkThemes(CardIndex index, ArchetypeDefinition[] themes)
+    {
+        var byTag = new Dictionary<int, ThemeLink>();
+        for (var t = 0; t < themes.Length; t++)
+        {
+            if (index.TryGetTagId(themes[t].Theme!.MemberTag, out var member)) byTag[member] = new ThemeLink(t, Payoff: false);
+            if (index.TryGetTagId(themes[t].Theme!.PayoffTag, out var payoff)) byTag[payoff] = new ThemeLink(t, Payoff: true);
+        }
+        if (byTag.Count == 0) return;
+        var links = new List<ThemeLink>();
+        foreach (var card in index.Cards)
+        {
+            links.Clear();
+            foreach (var hit in card.Tags)
+                if (byTag.TryGetValue(hit.TagId, out var link)) links.Add(link);
+            if (links.Count > 0) card.ThemeLinks = links.ToArray();
+        }
     }
 
     private static void Add(Dictionary<string, List<int>> map, string key, int id)

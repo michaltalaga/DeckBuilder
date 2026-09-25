@@ -18,12 +18,19 @@ export default function DeckSummaryCard({ unit, deck, onOpen }: { unit: RankedUn
           <ColorPips colors={unit.colors} />
         </div>
         <div className="muted small">
-          {t(unit.passesGate ? 'decks.strength' : 'decks.feasibility')} {score}
-          {deck && (
+          {t(unit.passesGate ? 'decks.synergy' : 'decks.feasibility')} {score}
+          {unit.summary ? (
             <>
               {' · '}
-              {t('decks.coherence')} {Math.round(deck.coherence)} · {deck.landCount} {t('decks.lands')}
+              {unit.summary}
             </>
+          ) : (
+            deck && (
+              <>
+                {' · '}
+                {t('decks.coherence')} {Math.round(deck.coherence)} · {deck.landCount} {t('decks.lands')}
+              </>
+            )
           )}
         </div>
         <div className="ellipsis">{highlights}</div>

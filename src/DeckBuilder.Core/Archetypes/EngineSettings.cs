@@ -41,12 +41,16 @@ public sealed class AssemblySettings
     public int MaxTappedLands { get; set; } = 5;
     /// <summary>Mana value assigned to X spells for curve buckets.</summary>
     public int XSpellMv { get; set; } = 3;
-    /// <summary>A rated card with at least this archetype fit is a primary pick; below it, a filler (fit 0 never goes in).</summary>
-    public int RatedFitFloor { get; set; } = 4;
     /// <summary>A two-color deck needs this many spell copies of each color; with fewer it is the mono-color deck with extra lands, and is dropped.</summary>
     public int MinColorCopies { get; set; } = 6;
-    /// <summary>Strength points lost per color short of sources for its double-pip cards.</summary>
-    public double FewSourcesPenalty { get; set; } = 3;
+    /// <summary>Pick score per link a card would add: each member of a theme already in the deck for a payoff, each payoff for a member.</summary>
+    public double LinkWeight { get; set; } = 0.25;
+    /// <summary>Links per card at which synergy is 50 (of 100): synergy = 100 × links / (links + this).</summary>
+    public double SynergyHalf { get; set; } = 8;
+    /// <summary>A deck sharing this share of its spells with a stronger deck of another theme is dropped as a duplicate.</summary>
+    public double DuplicateOverlap { get; set; } = 0.6;
+    /// <summary>At most this many themes the collection almost supports are listed.</summary>
+    public int NearMisses { get; set; } = 10;
 }
 
 public sealed class CoherenceSettings
@@ -57,6 +61,4 @@ public sealed class CoherenceSettings
     public double ManaQuality { get; set; } = 0.1;
     public int EngineCopiesNorm { get; set; } = 8;
     public int SourcesNorm { get; set; } = 8;
-    /// <summary>A rated card counts toward synergy at this archetype fit or above.</summary>
-    public int RatedSynergyFit { get; set; } = 6;
 }

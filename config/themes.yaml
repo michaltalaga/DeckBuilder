@@ -1,0 +1,128 @@
+# Themes the engine builds decks around, next to the plans in archetypes/ (aggro, midrange, control, ramp, tempo).
+#
+# Most themes come from card data on their own, with nothing listed here:
+# - typal: every creature type. Members are creatures of the type (changelings too) and cards that make its tokens;
+#   payoffs are cards whose rules text names the type, or that Scryfall Tagger tags typal-<type>.
+# - Scryfall Tagger "synergy-<x>" tags: the tag gives the payoffs; the members are the cards whose type line has <x>
+#   (Auras, Equipment, artifacts, ...), that have the keyword <x> (flying, deathtouch, ...), or that make <x> tokens
+#   (Food, Treasure, ...).
+# A theme exists when the whole card pool has enough members and payoffs; a deck is built when your collection has.
+#
+# The mechanics below need their members and payoffs spelled out: our tags (config/tags.yaml), Scryfall Tagger slugs
+# (with their child tags), keywords, or type line words.
+
+settings:
+  # Cards in the whole card pool for a theme to exist.
+  minMembers: 15
+  minPayoffs: 3
+  # Distinct owned cards in a deck's colors to build it (gates), and copies the deck aims for (quotas).
+  deckMembers: 8
+  deckPayoffs: 2
+  memberQuota: 14
+  tribeQuota: 20
+  payoffQuota: 4
+  # A Tagger synergy tag needs this many tagged cards to be looked at.
+  minTaggerCards: 15
+  curve: { "1": 4, "2": 10, "3": 9, "4": 7, "5+": 4 }
+  lands: { min: 22, max: 24 }
+
+# Tagger "synergy-<x>" subjects that are not themes of their own (colors, basic land types, formats, rules trivia),
+# or that a mechanic below already covers.
+skip:
+  [white, blue, black, red, green, multicolor, colorless, color-share, color-each, color-choose,
+   plains, island, swamp, mountain, forest, basic, snow, commander, sticker, name-sticker, dice, dungeon,
+   blocker, blocker-self, solo-attack, low-power, tapped, modified, activated-ability, exiling, theft, face-down,
+   exile-cast, graveyard-cast, mill, burn, poison, no-flying, token, token-creature, noncreature, historic,
+   instant, sorcery, lifelink, transform, sacrifice-self, creatureland, party, lesson]
+
+# Nicer names for derived themes (by type, keyword or token subject); others are named from the subject.
+names:
+  aura: { en: "Auras", pl: "Aury" }
+  artifact: { en: "Artifacts", pl: "Artefakty" }
+  artifact-creature: { en: "Artifact creatures", pl: "Artefaktowe stwory" }
+  enchantment: { en: "Enchantments", pl: "Zaklęcia" }
+  enchantment-creature: { en: "Enchantment creatures", pl: "Zaklęte stwory" }
+  equipment: { en: "Equipment", pl: "Ekwipunek" }
+  vehicle: { en: "Vehicles", pl: "Pojazdy" }
+  legendary: { en: "Legends", pl: "Legendy" }
+  planeswalker: { en: "Planeswalkers", pl: "Planeswalkerzy" }
+  saga: { en: "Sagas", pl: "Sagi" }
+  gate: { en: "Gates", pl: "Bramy" }
+  desert: { en: "Deserts", pl: "Pustynie" }
+  flying: { en: "Flyers", pl: "Latające" }
+  food: { en: "Food", pl: "Jedzenie" }
+  treasure: { en: "Treasure", pl: "Skarby" }
+  clue: { en: "Clues", pl: "Wskazówki" }
+  blood: { en: "Blood", pl: "Krew" }
+  arcane: { en: "Arcane", pl: "Arcane" }
+  adventure: { en: "Adventures", pl: "Przygody" }
+  battle: { en: "Battles", pl: "Bitwy" }
+
+# Token kinds: members of a "synergy-<kind>" theme are the cards that make that token.
+tokens: [food, treasure, clue, blood, map, powerstone, incubator, junk, gold, shard]
+
+mechanics:
+  - id: lifegain
+    memberLabel: { en: "lifegain cards", pl: "karty zyskujące życie" }
+    name: { en: "Lifegain", pl: "Zyskiwanie życia" }
+    description:
+      en: "Gain life again and again, and let cards that reward every life gained take over."
+      pl: "Zyskuj życie raz za razem i pozwól kartom nagradzającym każde zyskanie przejąć grę."
+    members: [{ tag: lifegain }, { keyword: Lifelink }, { tagger: lifegain }]
+    payoffs: [{ tag: lifegain-trigger }, { tagger: lifegain-matters }]
+  - id: sacrifice
+    memberLabel: { en: "sacrifice outlets and fodder", pl: "ujścia i stwory do poświęcenia" }
+    name: { en: "Sacrifice", pl: "Poświęcanie" }
+    description:
+      en: "Sacrifice your own creatures for value: outlets, creatures that leave something behind, and death triggers."
+      pl: "Poświęcaj własne stwory dla przewagi: ujścia, stwory zostawiające coś po sobie i wyzwalacze śmierci."
+    members: [{ tag: sac-outlet }, { tag: self-dies-value }]
+    payoffs: [{ tag: dies-trigger }, { tag: drain }, { tagger: your-sacrifice-matters }]
+  - id: tokens
+    memberLabel: { en: "token makers", pl: "twórcy żetonów" }
+    name: { en: "Tokens", pl: "Żetony" }
+    description:
+      en: "Make many creature tokens, then pump them or count them."
+      pl: "Twórz wiele żetonów stworów, potem je wzmacniaj albo licz."
+    members: [{ tag: token-maker }, { tagger: repeatable-creature-tokens }]
+    payoffs: [{ tag: mass-pump }, { tagger: creature-count-matters }, { tagger: synergy-token-creature }]
+  - id: counters
+    memberLabel: { en: "+1/+1 counter cards", pl: "karty ze znacznikami +1/+1" }
+    name: { en: "+1/+1 counters", pl: "Znaczniki +1/+1" }
+    description:
+      en: "Put +1/+1 counters on your creatures and use cards that reward having them."
+      pl: "Kładź znaczniki +1/+1 na swoich stworach i korzystaj z kart, które to nagradzają."
+    members: [{ tag: counters-plus1 }]
+    payoffs: [{ tagger: pp-counters-matter }, { tagger: counters-matter }]
+  - id: spells
+    memberLabel: { en: "instants and sorceries", pl: "natychmiastowe i czary" }
+    name: { en: "Spells", pl: "Czary" }
+    description:
+      en: "Cast many instants and sorceries and let creatures that trigger on spells do the work."
+      pl: "Rzucaj wiele natychmiastowych i czarów, a stwory reagujące na czary zrobią resztę."
+    members: [{ type: Instant }, { type: Sorcery }]
+    payoffs: [{ tag: spell-cast-trigger }, { keyword: Prowess }, { tagger: synergy-instant }, { tagger: synergy-sorcery }, { tagger: magecraft }]
+  - id: graveyard
+    memberLabel: { en: "graveyard fillers", pl: "karty zapełniające cmentarz" }
+    name: { en: "Graveyard", pl: "Cmentarz" }
+    description:
+      en: "Fill your graveyard, then play cards back from it or grow stronger with it."
+      pl: "Zapełniaj cmentarz, potem graj z niego karty albo rośnij dzięki niemu."
+    members: [{ tagger: graveyard-fuel }, { tagger: discard-outlet }, { keyword: Surveil }]
+    payoffs: [{ tagger: cards-in-graveyard-matter }, { tagger: card-types-in-graveyard-matter }, { tagger: castable-from-graveyard }, { tagger: reanimate-creature }, { tag: recursion }]
+  - id: landfall
+    memberLabel: { en: "land ramp cards", pl: "karty wystawiające lądy" }
+    name: { en: "Landfall", pl: "Lądowanie" }
+    description:
+      en: "Put extra lands onto the battlefield and trigger every card that rewards a land entering."
+      pl: "Wystawiaj dodatkowe lądy i wyzwalaj każdą kartę nagradzającą wejście lądu."
+    members: [{ tagger: land-ramp }]
+    payoffs: [{ keyword: Landfall }, { tagger: landfall }, { tagger: land-count-matters }]
+  - id: discard
+    memberLabel: { en: "discard outlets", pl: "karty odrzucające" }
+    name: { en: "Discard", pl: "Odrzucanie" }
+    description:
+      en: "Discard cards on purpose and profit from it."
+      pl: "Odrzucaj karty celowo i zyskuj na tym."
+    members: [{ tagger: discard-outlet }]
+    payoffs: [{ tagger: self-discard-matters }, { tagger: discarded-type-matters }]

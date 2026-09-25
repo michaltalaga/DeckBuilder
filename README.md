@@ -2,11 +2,12 @@
 
 What 60-card Magic: The Gathering decks can you build from the cards you own?
 
-DeckBuilder is a deterministic, LLM-free deck proposer. You give it your collection export
+DeckBuilder is a deterministic deck proposer. You give it your collection export
 (Archidekt, Moxfield, ManaBox, a simple `name,quantity` CSV or a plain "4 Lightning Bolt" list), or
-it reads your collection from MTG Arena running on the same PC. It looks up exactly those cards, tags them with functional traits, scores a set
-of hand-defined archetypes against your collection, and assembles ready-to-play decks with an
-explanation for every card. Basic lands are treated as unlimited; each deck tells you how many to
+it reads your collection from MTG Arena running on the same PC. It looks up exactly those cards, finds the
+themes they support (every creature type, card types such as Auras or artifacts, keywords, tokens, and
+mechanics such as lifegain or graveyard), and assembles the decks whose cards work together best, with the
+links of every card. Card strength plays no part: decks are picked and ranked by synergy. No LLM runs. Basic lands are treated as unlimited; each deck tells you how many to
 pull from your pile.
 
 ## Architecture
@@ -36,11 +37,17 @@ pull from your pile.
   canonical printing per playable card, tags from the rules in `config/tags.yaml` merged with
   Scryfall Tagger community tags, per-set printing shards for exact-printing matches, the
   MTG Arena card ids and the card ratings from `config/card-ratings.jsonl`.
-- **Cards are rated by Claude, offline**: `deckbuilder data rate` sends batches of cards (rules
-  text only) through the Claude Code CLI (`claude -p`, on the signed-in Claude subscription) and
-  stores, per card, a 0-10 strength in 60-card constructed and a 0-10 fit for every archetype.
-  The deck engine picks by that fit and ranks decks by their average fit ("strength"); unrated
-  cards fall back to the tag selectors.
+- **Card ratings** (`deckbuilder data rate`, Claude through the Claude Code CLI) are still stored in the index
+  but no longer used by the engine.
+- **Synergy**: in every theme, each member pairs with each payoff (a Cat with every card that rewards Cats).
+  A card joins a deck for the links it adds to the cards already in it; a deck's synergy is its average links
+  per card, 0-100 as 100 × links / (links + 8). Decks are ranked by it.
+- **Themes come from card data**, at `data build`: creature types (members: creatures of the type and
+  token makers; payoffs: cards whose text names it), Scryfall Tagger `synergy-*` tags (payoffs) with
+  the cards of that type, keyword or token (members), and the mechanics in `config/themes.yaml`. A theme
+  exists when the whole card pool has enough of both; a deck is built when your collection has, in the
+  deck's colors (a tribe without payoffs is no deck). Decks that repeat a stronger deck of another theme, or
+  barely use their second color, are dropped; the closest misses are listed as "almost there".
 
 ### Syncing from MTG Arena
 
@@ -64,7 +71,7 @@ or given to `suggest`.
 ## Repository layout
 
 ```
-config/                    tags.yaml, oracle-tag-map.yaml, settings.yaml, archetypes/*.yaml
+config/                    tags.yaml, oracle-tag-map.yaml, settings.yaml, themes.yaml, archetypes/*.yaml, card-ratings.jsonl
 src/DeckBuilder.Core       engine: model, CSV providers, Arena JSON, matching, feasibility, assembly, reporting
 src/DeckBuilder.Contracts  request/response types of the API
 src/DeckBuilder.DataBuild  Scryfall download, YAML config compiler, rule tagger, index writer/reader
@@ -129,7 +136,7 @@ dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/status` | Index version, card count, configured sign-in providers |
-| `POST /api/decks/analyze` | `{ text, provider?, format?, lang?, eager? }` or `{ collectionIds, … }` → match report, ranked archetypes, built decks |
+| `POST /api/decks/analyze` | `{ text, provider?, format?, lang?, eager? }` or `{ collectionIds, … }` → match report, ranked decks (themes and plans, with summary and card names), built decks |
 | `POST /api/decks/build` | same source plus `unitId` → one deck outside the eager set |
 | `GET /api/arena/collection` | The collection of MTG Arena running on the API's machine as compact Arena JSON; otherwise 422 `arena-not-running`, `arena-not-ready`, `arena-unsupported` or `arena-unreadable` |
 | `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/{id}` | The signed-in user's collections (name, kind, counts; `GET {id}` also the cards with mana cost, type, colors and images) |
@@ -153,11 +160,11 @@ guard for cookie sessions.
   face's Oracle text (lower case, reminder text removed, the card's own name and "this creature"
   style self-references replaced by `~`). Every tag on a card records the rule that fired.
 - `config/oracle-tag-map.yaml` — which Scryfall Tagger slugs feed which tags.
-- `config/archetypes/*.yaml` — engines (gates), payoffs, fuel, support and avoid selectors with
-  weights, deck quotas, the target mana curve and land range, optional land preferences and gates.
-  Colors are a core color plus allowed secondaries (Tempo: blue with any one other color), or
-  `core: any` for the generic strategies (Midrange, Control, Aggro, Tokens, +1/+1 Counters, Spells),
-  which are built in every color and every pair.
+- `config/archetypes/*.yaml` — optional hand-written archetypes (none today): engines (gates), payoffs,
+  fuel, support and avoid selectors with weights, deck quotas, the target mana curve and land range.
+- `config/themes.yaml` — how themes are derived (thresholds, Tagger subjects to skip, display names,
+  token kinds) and the mechanics whose members and payoffs are spelled out (lifegain, sacrifice,
+  tokens, +1/+1 counters, spells, graveyard, landfall, discard).
 - `config/settings.yaml` — engine constants (feasibility weights, land count formula, coherence,
   tapped-land cap, rated-fit thresholds).
 - `config/card-ratings.jsonl` — Claude's card ratings, one JSON line per card keyed by Scryfall

@@ -72,6 +72,11 @@ public sealed class Collection
     public IReadOnlyList<OwnedCard> Cards { get; }
     public MatchReport Report { get; }
 
+    private OwnedCard[]? _byCardId;
+
+    /// <summary>The cards in card id order (the engine's deterministic order), sorted once.</summary>
+    public IReadOnlyList<OwnedCard> CardsById => _byCardId ??= Cards.OrderBy(c => c.Card.Id).ToArray();
+
     public int TotalCopies => Cards.Sum(c => c.Quantity);
 
     /// <summary>Rebuilds a collection from already-matched printings (e.g. resolved by a server) against a card index.</summary>

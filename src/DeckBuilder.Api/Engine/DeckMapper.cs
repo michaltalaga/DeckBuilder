@@ -29,7 +29,7 @@ public static class DeckMapper
 
     public static AnalyzeResponse ToResponse(string version, Language lang, ParsedCollection parsed, Collection collection, AnalysisResult result, CardIndex index)
     {
-        var ranked = result.Ranked.Select(r => ToRanked(r, index, lang, result.Strength.TryGetValue(r.Unit.Id, out var s) ? s : null)).ToList();
+        var ranked = result.Ranked.Select(r => ToRanked(r, index, lang, result.Built.GetValueOrDefault(r.Unit.Id))).ToList();
         var decks = new Dictionary<string, DeckDto>(result.Decks.Count, StringComparer.Ordinal);
         foreach (var (id, deck) in result.Decks) decks[id] = ToDeck(deck, index, lang);
         return new AnalyzeResponse(version, LangCode(lang), ToParsedInfo(parsed), ToReport(collection.Report), ranked, decks, null);
@@ -47,17 +47,19 @@ public static class DeckMapper
         report.Unmatched.Select(u => new UnmatchedDto(u.Line, u.Name, u.Quantity, u.Suggestion)).ToList(),
         report.Excluded.Select(e => new ExcludedDto(e.Line, e.Name, e.Quantity, e.Reason)).ToList());
 
-    /// <summary><paramref name="strength"/> is the built deck's strength, which ranks buildable units; the others keep their feasibility score.</summary>
-    public static RankedUnitDto ToRanked(FeasibilityResult f, CardIndex index, Language lang, double? strength = null) => new(
+    /// <summary>A buildable unit carries its built deck: synergy (the ranking), summary and card names; the others keep their feasibility score.</summary>
+    public static RankedUnitDto ToRanked(FeasibilityResult f, CardIndex index, Language lang, Deck? deck = null) => new(
         f.Unit.Id,
         f.Unit.Archetype.Id,
         f.Unit.Archetype.Name.Get(lang),
         f.Unit.Archetype.Description.Get(lang),
         f.Unit.ColorCode,
-        strength ?? f.Score,
+        deck?.Synergy ?? f.Score,
         f.PassesGate,
         f.Failures.Select(x => Texts.GateFailure(x, index, lang)).ToList(),
-        ToComponents(f));
+        ToComponents(f),
+        deck is null ? "" : Texts.DeckSummary(deck, index, lang),
+        deck?.Spells.Concat(deck.NonbasicLands).Select(e => e.Card.Name).Distinct().ToList());
 
     private static ComponentsDto ToComponents(FeasibilityResult f)
         => new(Round3(f.Engine), Round3(f.Payoff), Round3(f.Fuel), Round3(f.Support), Round3(f.Depth), Round3(f.Mana));
@@ -84,7 +86,9 @@ public static class DeckMapper
             unit.ColorCode,
             deck.Feasibility.Score,
             Math.Round(deck.Coherence.Total, 1),
-            deck.Strength,
+            deck.Synergy,
+            deck.LinksPerCard,
+            Texts.DeckSummary(deck, index, lang),
             deck.TotalCards,
             deck.LandCount,
             Math.Round(deck.AverageMv, 2),

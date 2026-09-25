@@ -30,6 +30,9 @@ public sealed class CardFace
     public CardType Types => _types ??= TypeLineParser.ParseTypes(TypeLine);
 }
 
+/// <summary>One theme a card takes part in: as a member (a Cat for Cats) or as a payoff (a card that rewards Cats).</summary>
+public readonly record struct ThemeLink(int Theme, bool Payoff);
+
 /// <summary>Absolute roles derived from tags and stats; independent of any archetype.</summary>
 [Flags]
 public enum Role
@@ -78,15 +81,18 @@ public sealed class Card
     /// <summary>Strength in 60-card constructed, 0-10, from config/card-ratings.jsonl; -1 when the card is not rated.</summary>
     public int Rating { get; init; } = -1;
 
-    /// <summary>How good the card is in each archetype's deck, 0-10, in index meta archetype order (-1 unrated); empty when the card is not rated.</summary>
+    /// <summary>How good the card is in each rated plan's deck, 0-10, by fit column (-1 unrated); empty when the card is not rated.</summary>
     public int[] Fit { get; init; } = [];
 
     public bool IsRated => Rating >= 0;
 
-    /// <summary>Rated fit for the archetype at <paramref name="ordinal"/> in the meta, or -1.</summary>
-    public int FitFor(int ordinal) => ordinal >= 0 && ordinal < Fit.Length ? Fit[ordinal] : -1;
+    /// <summary>Rated fit in the given fit column (an archetype's <c>FitColumn</c>), or -1.</summary>
+    public int FitFor(int column) => column >= 0 && column < Fit.Length ? Fit[column] : -1;
 
     public Role Roles { get; internal set; }
+
+    /// <summary>The themes the card takes part in, by theme number in <c>CardIndex.Themes</c>; set when the index loads.</summary>
+    public ThemeLink[] ThemeLinks { get; internal set; } = [];
 
     /// <summary>Scryfall id of the canonical printing (images, export); empty until printing ids are loaded.</summary>
     public string CanonicalPrintingId { get; internal set; } = "";

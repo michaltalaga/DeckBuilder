@@ -66,14 +66,6 @@ export default function DeckDetailPage() {
     }
   }
 
-  const components: [string, number][] = [
-    [t('deck.feasibility.engine'), deck.components.engine],
-    [t('deck.feasibility.payoff'), deck.components.payoff],
-    [t('deck.feasibility.fuel'), deck.components.fuel],
-    [t('deck.feasibility.support'), deck.components.support],
-    [t('deck.feasibility.depth'), deck.components.depth],
-    [t('deck.feasibility.mana'), deck.components.mana],
-  ];
   const creatureCopies = deck.creatures.reduce((n, e) => n + e.copies, 0);
   const spellCopies = deck.spells.reduce((n, e) => n + e.copies, 0);
 
@@ -85,16 +77,12 @@ export default function DeckDetailPage() {
         <ColorPips colors={deck.colors} />
       </div>
       <p className="muted small mb-2">{deck.description}</p>
+      {deck.summary && <p className="small mb-2">{deck.summary}</p>}
       <div className="wrap gap-1 mb-3">
         <Chip color="primary">
-          {t('decks.strength')} {Math.round(deck.strength)}
+          {t('decks.synergy')} {Math.round(deck.synergy)}
         </Chip>
-        <Chip outlined>
-          {t('decks.feasibility')} {Math.round(deck.feasibility)}
-        </Chip>
-        <Chip color="secondary">
-          {t('decks.coherence')} {Math.round(deck.coherence)}
-        </Chip>
+        <Chip color="secondary">{t('deck.links', deck.linksPerCard.toFixed(1))}</Chip>
         <Chip outlined>
           {deck.totalCards} {t('decks.cards')}
         </Chip>
@@ -111,17 +99,6 @@ export default function DeckDetailPage() {
           {w.text}
         </Alert>
       ))}
-
-      <Paper>
-        <h2 className="subtitle mb-1">{t('decks.feasibility')}</h2>
-        {components.map(([label, value]) => (
-          <div key={label} className="row gap-2 bar-row">
-            <span className="bar-label muted">{label}</span>
-            <Progress value={value} className="bar-track" />
-            <span className="bar-value">{Math.round(value * 100)}%</span>
-          </div>
-        ))}
-      </Paper>
 
       <Paper className="paper-tight">
         <h2 className="subtitle px-2 pt-1">

@@ -1,6 +1,7 @@
 import type { RankedUnitDto } from './types';
 
-// The Decks page: the ranked archetype variants of an analysis, narrowed by color and archetype, one card per archetype.
+// The Decks page: the ranked deck variants of an analysis (themes found in the cards, and the plans), narrowed by color and
+// by a search over theme names and the cards in each deck, one card per theme.
 
 export const deckColors = ['W', 'U', 'B', 'R', 'G'] as const;
 
@@ -9,19 +10,32 @@ export type DeckColor = (typeof deckColors)[number];
 export interface DeckFilter {
   /** A deck matches when it plays every chosen color; none chosen matches every deck. */
   colors: DeckColor[];
-  /** An archetype id, or null for every archetype. */
-  archetype: string | null;
+  /** Words that must each start a word of the deck's name, description, summary or card names; empty matches every deck. */
+  query: string;
 }
 
-export const noDeckFilter: DeckFilter = { colors: [], archetype: null };
+export const noDeckFilter: DeckFilter = { colors: [], query: '' };
 
 export function isDeckFiltered(filter: DeckFilter): boolean {
-  return filter.colors.length > 0 || filter.archetype !== null;
+  return filter.colors.length > 0 || filter.query.trim().length > 0;
 }
 
 export function matchesDeckFilter(unit: RankedUnitDto, filter: DeckFilter): boolean {
-  if (filter.archetype !== null && unit.archetypeId !== filter.archetype) return false;
-  return filter.colors.every((c) => unit.colors.includes(c));
+  if (!filter.colors.every((c) => unit.colors.includes(c))) return false;
+  const wanted = searchWords(filter.query);
+  if (wanted.length === 0) return true;
+  const words = searchWords([unit.name, unit.description, unit.summary, ...(unit.cards ?? [])].join(' '));
+  return wanted.every((w) => words.some((word) => word.startsWith(w)));
+}
+
+/** Lower-case words without accents or punctuation, so "Jötun" matches "jotun". */
+function searchWords(text: string): string[] {
+  return text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}+/]+/u)
+    .filter((w) => w.length > 0);
 }
 
 export interface DeckGroup {
@@ -57,9 +71,3 @@ export function groupDecks(ranked: readonly RankedUnitDto[]): { groups: DeckGrou
   return { groups, misses };
 }
 
-/** Every archetype of the analysis once, by name. */
-export function archetypesOf(ranked: readonly RankedUnitDto[]): { id: string; name: string }[] {
-  const names = new Map<string, string>();
-  for (const r of ranked) if (!names.has(r.archetypeId)) names.set(r.archetypeId, r.name);
-  return [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-}

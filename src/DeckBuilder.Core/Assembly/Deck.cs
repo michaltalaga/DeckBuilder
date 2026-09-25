@@ -27,6 +27,9 @@ public sealed record QuotaProgress(Quota Quota, int HaveAfter);
 
 public sealed record RunnerUp(Card Card, double Score);
 
+/// <summary>How a card works with the rest of the deck in one theme: a payoff rewarding <paramref name="Count"/> members, or a member rewarded by that many payoffs.</summary>
+public sealed record ThemeLinkCount(int Theme, bool Payoff, int Count);
+
 /// <summary>Why one copy of a card was added, with the score parts and the alternatives it beat.</summary>
 public sealed class PickExplanation
 {
@@ -49,11 +52,11 @@ public sealed class DeckEntry
     public required OwnedCard? Owned { get; init; }
     public required DeckRole Role { get; init; }
     public required double Fit { get; init; }
-    /// <summary>The card's rated fit for the archetype, 0-10; -1 when not rated.</summary>
-    public int RatedFit { get; init; } = -1;
     public required IReadOnlyList<SelectorHit> Hits { get; init; }
     public int Copies { get; internal set; }
     public List<PickExplanation> Picks { get; } = new();
+    /// <summary>The card's links to the other cards of the deck, theme by theme (see <see cref="DeckAssembler.LinkDeck"/>).</summary>
+    public IReadOnlyList<ThemeLinkCount> Links { get; internal set; } = [];
     /// <summary>Mana base score for nonbasic lands; 0 for spells.</summary>
     public double LandScore { get; init; }
     public bool IsFiller => Role == DeckRole.Filler;
@@ -99,8 +102,10 @@ public sealed class Deck
     public required IReadOnlyList<(Quota Quota, int Have)> QuotaStatus { get; init; }
     public required IReadOnlyList<DeckWarning> Warnings { get; init; }
     public CoherenceResult Coherence { get; internal set; } = new() { Total = 0, Synergy = 0, EngineDensity = 0, CurveFit = 0, ManaQuality = 0 };
-    /// <summary>0-100 measure of how good the deck is; ranks the suggestions (see <see cref="DeckAssembler.Strength"/>).</summary>
-    public double Strength { get; internal set; }
+    /// <summary>Average number of other cards each nonland card works with (member and payoff pairs of a theme, both ways).</summary>
+    public double LinksPerCard { get; internal set; }
+    /// <summary>0-100 measure of how much the cards work together; ranks the suggestions (see <see cref="DeckAssembler.LinkDeck"/>).</summary>
+    public double Synergy { get; internal set; }
 
     public string Id => Unit.Id;
 

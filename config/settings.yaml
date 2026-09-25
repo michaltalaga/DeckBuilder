@@ -25,9 +25,11 @@ assembly:
   enterTappedPenalty: 1.0
   maxTappedLands: 5
   xSpellMv: 3
-  ratedFitFloor: 4
   minColorCopies: 6
-  fewSourcesPenalty: 3
+  linkWeight: 0.25
+  synergyHalf: 8
+  duplicateOverlap: 0.6
+  nearMisses: 10
 coherence:
   synergy: 0.5
   engineDensity: 0.2
@@ -35,4 +37,3 @@ coherence:
   manaQuality: 0.1
   engineCopiesNorm: 8
   sourcesNorm: 8
-  ratedSynergyFit: 6

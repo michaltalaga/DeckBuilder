@@ -7,6 +7,7 @@ using DeckBuilder.Core.Model;
 using DeckBuilder.DataBuild.Build;
 using DeckBuilder.DataBuild.Config;
 using DeckBuilder.DataBuild.Tagging;
+using DeckBuilder.DataBuild.Themes;
 
 namespace DeckBuilder.Core.Tests;
 
@@ -96,8 +97,22 @@ public static class Synthetic
         Card("Forest", "", "Basic Land — Forest", "({T}: Add {G}.)", identity: "C", produced: "G"),
     ];
 
-    /// <summary>Tags the cards with the real rules, writes them into an index document and loads it.</summary>
-    public static CardIndex Index(params ProcessedCard[] cards)
+    /// <summary>Theme thresholds scaled down to hand-written pools of a dozen cards.</summary>
+    public static ThemeSettings SmallPoolThemes { get; } = new()
+    {
+        MinMembers = 2,
+        MinPayoffs = 1,
+        DeckMembers = 3,
+        DeckPayoffs = 2,
+        MemberQuota = 4,
+        TribeQuota = 6,
+        PayoffQuota = 2,
+    };
+
+    /// <summary>Tags the cards with the real rules and themes, writes them into an index document and loads it.</summary>
+    public static CardIndex Index(params ProcessedCard[] cards) => Index(SmallPoolThemes, cards);
+
+    public static CardIndex Index(ThemeSettings themeSettings, params ProcessedCard[] cards)
     {
         var all = cards.Concat(Basics()).OrderBy(c => c.Name, StringComparer.Ordinal).ToList();
         var tagger = new RuleTagger(Config.CompiledRules);
@@ -108,16 +123,19 @@ public static class Synthetic
             foreach (var rule in tagger.Evaluate(card.ToTaggable()))
                 if (seen.Add(rule.TagId)) card.Tags.Add(new TagHit(rule.TagId, rule.Id, TagSource.Rule));
         }
+        var themes = ThemeBuilder.Build(all, Config, tagger: null, themeSettings);
         var meta = new IndexMeta
         {
             Version = "test",
-            Tags = Config.Tags,
-            Rules = Config.Rules,
+            Tags = [.. Config.Tags, .. themes.Tags],
+            Rules = [.. Config.Rules, .. themes.Rules],
             Formats = Formats.Keys,
-            Archetypes = Config.Archetypes,
+            Archetypes = [.. Config.Archetypes, .. themes.Archetypes],
             Settings = Config.Settings,
             CardCount = all.Count,
         };
+        // Loading sets per-index state on the archetypes (fit columns): give every index its own copy, as the JSON meta does.
+        meta = System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta), IndexJsonContext.Default.IndexMeta)!;
         var doc = IndexWriter.ToDocument(all, Config.Archetypes.Select(a => a.Id).ToArray());
         doc.Version = "test";
         return CardIndex.Build(doc, meta);

@@ -5,10 +5,10 @@ import ColorPips from '../components/ColorPips';
 import DeckSummaryCard from '../components/DeckSummaryCard';
 import FormatSelect from '../components/FormatSelect';
 import { Alert, Paper, Progress } from '../components/Ui';
-import { archetypesOf, deckColors, groupDecks, isDeckFiltered, matchesDeckFilter, noDeckFilter, type DeckColor } from '../decks';
+import { Icon } from '../components/Icons';
+import { deckColors, groupDecks, isDeckFiltered, matchesDeckFilter, noDeckFilter, type DeckColor } from '../decks';
 import { useT } from '../i18n';
 import { hasCollection, scopeIds, useAppState } from '../store';
-import type { RankedUnitDto } from '../types';
 
 function ScopeBar() {
   const s = useAppState();
@@ -55,7 +55,7 @@ function ScopeBar() {
   );
 }
 
-function DeckFilterBar({ ranked }: { ranked: readonly RankedUnitDto[] }) {
+function DeckFilterBar() {
   const { deckFilter: filter } = useAppState();
   const t = useT();
   function toggleColor(color: DeckColor) {
@@ -78,19 +78,20 @@ function DeckFilterBar({ ranked }: { ranked: readonly RankedUnitDto[] }) {
         ))}
       </div>
       <FormatSelect className="select auto compact" label={t('decks.filter.format')} />
-      <select
-        className="select auto compact"
-        value={filter.archetype ?? ''}
-        onChange={(e) => setDeckFilter({ ...filter, archetype: e.target.value || null })}
-        aria-label={t('decks.filter.archetype')}
-      >
-        <option value="">{t('decks.filter.allarchetypes')}</option>
-        {archetypesOf(ranked).map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.name}
-          </option>
-        ))}
-      </select>
+      <div className="search-box deck-search">
+        <Icon name="search" size={18} className="muted" />
+        <input
+          className="search-input"
+          type="search"
+          value={filter.query}
+          onChange={(e) => setDeckFilter({ ...filter, query: e.target.value })}
+          placeholder={t('decks.filter.search')}
+          aria-label={t('decks.filter.search')}
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+      </div>
     </div>
   );
 }
@@ -141,7 +142,7 @@ export default function DecksPage() {
     <>
       <h1 className="title">{t('decks.title')}</h1>
       <ScopeBar />
-      <DeckFilterBar ranked={ranked} />
+      <DeckFilterBar />
       {filtered && (
         <p className="muted small filter-note">
           {t('decks.filter.showing', groups.length, unfiltered.groups.length)}{' '}

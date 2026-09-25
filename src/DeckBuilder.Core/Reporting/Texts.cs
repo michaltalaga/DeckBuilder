@@ -120,13 +120,52 @@ public static class Texts
             ? $"potrzeba {f.Need} kart: {Selector(f.Selector, index, lang)}, masz {f.Have}"
             : $"needs {f.Need} cards: {Selector(f.Selector, index, lang)}, you have {f.Have}";
 
+    /// <summary>
+    /// What the deck is built from: members and payoffs of its theme, and another theme it carries as well,
+    /// e.g. "19 Vampires · 0 payoffs · also Lifegain". Empty when there is nothing to say.
+    /// </summary>
+    public static string DeckSummary(Deck deck, CardIndex index, Language lang)
+    {
+        var pl = lang == Language.Pl;
+        var parts = new List<string>(3);
+        var entries = deck.Spells.Concat(deck.NonbasicLands).ToList();
+        var theme = deck.Unit.Archetype.Theme;
+        if (theme is not null && index.TryGetTagId(theme.MemberTag, out var memberTag) && index.TryGetTagId(theme.PayoffTag, out var payoffTag))
+        {
+            var members = entries.Where(e => e.Card.HasTag(memberTag)).Sum(e => e.Copies);
+            var payoffs = entries.Where(e => e.Card.HasTag(payoffTag)).Sum(e => e.Copies);
+            parts.Add(pl ? $"{theme.Members.Get(lang)}: {members}" : $"{members} {theme.Members.Get(lang)}");
+            var payoffLabel = theme.Payoffs.Get(lang);
+            if (!pl && payoffs == 1 && payoffLabel.EndsWith('s')) payoffLabel = payoffLabel[..^1];
+            parts.Add(pl ? $"{payoffLabel}: {payoffs}" : $"{payoffs} {payoffLabel}");
+        }
+
+        // The other theme with the most copies in the deck, when it is a real share of it.
+        var copiesByTheme = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var e in deck.Spells)
+        {
+            var themes = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var hit in e.Card.Tags)
+            {
+                var key = index.GetTag(hit.TagId)?.Key;
+                if (key is null || !key.StartsWith("theme:", StringComparison.Ordinal)) continue;
+                var id = key["theme:".Length..];
+                if (id.EndsWith(":payoff", StringComparison.Ordinal)) id = id[..^":payoff".Length];
+                if (id != deck.Unit.Archetype.Id) themes.Add(id);
+            }
+            foreach (var id in themes) copiesByTheme[id] = copiesByTheme.GetValueOrDefault(id) + e.Copies;
+        }
+        var best = copiesByTheme.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).FirstOrDefault();
+        if (best.Key is not null && best.Value * 3 >= deck.SpellCopies && index.Meta.Archetypes.FirstOrDefault(a => a.Id == best.Key) is { } other)
+            parts.Add((pl ? "także: " : "also ") + other.Name.Get(lang));
+        return string.Join(" · ", parts);
+    }
+
     /// <summary>One line: why this card is in the deck.</summary>
     public static string EntryReason(DeckEntry e, CardIndex index, Language lang)
     {
+        if (e.Links.Count > 0) return Links(e, index, lang);
         var sb = new StringBuilder();
-        if (e.RatedFit >= 0 && e.Role != DeckRole.Land)
-            sb.Append(lang == Language.Pl ? "dopasowanie " : "fit ").Append(e.RatedFit).Append("/10, ")
-              .Append(lang == Language.Pl ? "siła " : "strength ").Append(e.Card.Rating).Append("/10 · ");
         var groups = e.Hits.Where(h => h.Group != SelectorGroup.Avoid).GroupBy(h => h.Group).OrderBy(g => g.Key).ToList();
         if (groups.Count > 0)
         {
@@ -148,6 +187,29 @@ public static class Texts
         if (avoided.Count > 0)
             sb.Append(lang == Language.Pl ? " (minus: " : " (minus: ").Append(string.Join(", ", avoided.Select(h => Selector(h.Selector, index, lang)))).Append(')');
         return sb.ToString();
+    }
+
+    /// <summary>How the card works with the rest of the deck, its three strongest links, e.g. "rewards 20 Cats · Lifegain: 5 payoffs".</summary>
+    public static string Links(DeckEntry e, CardIndex index, Language lang)
+    {
+        var pl = lang == Language.Pl;
+        var parts = new List<string>(e.Links.Count);
+        foreach (var link in e.Links.OrderByDescending(l => l.Count).Take(3))
+        {
+            if (link.Theme >= index.Themes.Count) continue;
+            var theme = index.Themes[link.Theme];
+            var name = theme.Name.Get(lang);
+            if (link.Payoff)
+            {
+                var members = theme.Theme!.Members.Get(lang);
+                parts.Add(pl ? $"nagradza: {members} ({link.Count})" : $"rewards {link.Count} {members}");
+            }
+            else
+            {
+                parts.Add(pl ? $"{name}: nagrody {link.Count}" : $"{name}: {link.Count} {(link.Count == 1 ? "payoff" : "payoffs")}");
+            }
+        }
+        return string.Join(" · ", parts);
     }
 
     /// <summary>Details of one pick: quotas advanced, curve slot, alternatives beaten.</summary>

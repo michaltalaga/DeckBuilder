@@ -123,7 +123,7 @@ public class CardEndpointTests : IClassFixture<IndexedApiFactory>
         Assert.Contains("max-age", response.Headers.CacheControl?.ToString());
         var meta = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.IndexMeta);
         Assert.NotNull(meta);
-        Assert.Equal(13, meta.Archetypes.Length);
+        Assert.All(meta.Archetypes, a => Assert.NotNull(a.Theme));
         Assert.True(meta.Tags.Length >= 25);
     }
 

@@ -14,9 +14,10 @@ public static class TagKeys
     public const string MassPump = "mass-pump";
     public const string EntersTapped = "enters-tapped";
     public const string DualLand = "dual-land";
+    public const string CardDraw = "card-draw";
 
     public static readonly string[] EngineReferenced =
     [
-        RemovalCreature, RemovalFlexible, BoardWipe, Edict, Burn, Counterspell, Bounce, Evasive, MassPump, EntersTapped, DualLand,
+        RemovalCreature, RemovalFlexible, BoardWipe, Edict, Burn, Counterspell, Bounce, Evasive, MassPump, EntersTapped, DualLand, CardDraw,
     ];
 }

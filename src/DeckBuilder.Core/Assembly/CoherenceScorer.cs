@@ -21,8 +21,6 @@ public static class CoherenceScorer
                 if (h.Group is SelectorGroup.Engine or SelectorGroup.Payoff or SelectorGroup.Fuel) synergy = true;
                 if (h.Group == SelectorGroup.Engine) engine = true;
             }
-            // A rated card works with the plan when its fit is good, whatever selectors it matched.
-            if (e.RatedFit >= 0) synergy = e.RatedFit >= settings.RatedSynergyFit;
             if (synergy) synergyCopies += e.Copies;
             if (engine) engineCopies += e.Copies;
         }

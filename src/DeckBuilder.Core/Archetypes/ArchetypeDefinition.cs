@@ -25,9 +25,24 @@ public sealed class ArchetypeDefinition
     public Selector? LandGate { get; set; }
     public int LandGateMinCopies { get; set; }
 
-    /// <summary>Position in the index meta, which is also the card fit column (<see cref="Model.Card.FitFor"/>); set when the index loads.</summary>
+    /// <summary>A theme derived from card data (tribes, card types, keywords, tokens, mechanics); null for the plans in config/archetypes.</summary>
+    public ThemeInfo? Theme { get; set; }
+
+    /// <summary>Column of the rated fit in <see cref="Model.Card.Fit"/>, or -1 when cards carry no fit for it (every theme); set when the index loads.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public int Ordinal { get; set; } = -1;
+    public int FitColumn { get; set; } = -1;
+}
+
+/// <summary>What a theme deck is built around: the cards that are the theme (members) and the cards that reward it (payoffs).</summary>
+public sealed class ThemeInfo
+{
+    /// <summary>typal, type, keyword, token or mechanic.</summary>
+    public string Kind { get; set; } = "";
+    public string MemberTag { get; set; } = "";
+    public string PayoffTag { get; set; } = "";
+    /// <summary>How deck summaries name the members and payoffs, e.g. "Vampires" and "payoffs".</summary>
+    public LocalizedText Members { get; set; } = new();
+    public LocalizedText Payoffs { get; set; } = new();
 }
 
 public sealed class ColorRule

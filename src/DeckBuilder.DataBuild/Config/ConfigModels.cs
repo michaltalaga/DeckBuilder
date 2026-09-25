@@ -113,3 +113,48 @@ public sealed class ConfigException : Exception
 {
     public ConfigException(string message) : base(message) { }
 }
+
+/// <summary>config/themes.yaml: how themes are derived from card data, and the mechanics that need their cards spelled out.</summary>
+public sealed class ThemeConfig
+{
+    public ThemeSettings Settings { get; set; } = new();
+    public List<string> Skip { get; set; } = new();
+    public Dictionary<string, LocalizedText> Names { get; set; } = new(StringComparer.Ordinal);
+    public List<string> Tokens { get; set; } = new();
+    public List<MechanicYaml> Mechanics { get; set; } = new();
+}
+
+public sealed class ThemeSettings
+{
+    public int MinMembers { get; set; } = 15;
+    public int MinPayoffs { get; set; } = 3;
+    public int DeckMembers { get; set; } = 8;
+    public int DeckPayoffs { get; set; } = 2;
+    public int MemberQuota { get; set; } = 14;
+    /// <summary>Members a tribe deck aims for: a tribe wants more of its own than a mechanic needs enablers.</summary>
+    public int TribeQuota { get; set; } = 20;
+    public int PayoffQuota { get; set; } = 4;
+    public int MinTaggerCards { get; set; } = 15;
+    public Dictionary<string, int> Curve { get; set; } = new() { ["1"] = 4, ["2"] = 10, ["3"] = 9, ["4"] = 7, ["5+"] = 4 };
+    public LandRange Lands { get; set; } = new();
+}
+
+public sealed class MechanicYaml
+{
+    public string Id { get; set; } = "";
+    public LocalizedText Name { get; set; } = new();
+    public LocalizedText Description { get; set; } = new();
+    /// <summary>What the members are called in summaries and card reasons, e.g. "token makers".</summary>
+    public LocalizedText MemberLabel { get; set; } = new();
+    public List<ThemeSourceYaml> Members { get; set; } = new();
+    public List<ThemeSourceYaml> Payoffs { get; set; } = new();
+}
+
+/// <summary>One way a card joins a mechanic: one of our tags, a Scryfall Tagger slug (with its child tags), a keyword or a type line word.</summary>
+public sealed class ThemeSourceYaml
+{
+    public string? Tag { get; set; }
+    public string? Tagger { get; set; }
+    public string? Keyword { get; set; }
+    public string? Type { get; set; }
+}

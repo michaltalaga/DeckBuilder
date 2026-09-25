@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { archetypesOf, groupDecks, isDeckFiltered, matchesDeckFilter, noDeckFilter, type DeckColor } from './decks';
+import { groupDecks, isDeckFiltered, matchesDeckFilter, noDeckFilter, type DeckColor } from './decks';
 import type { RankedUnitDto } from './types';
 
-function unit(archetypeId: string, name: string, colors: string, score: number, passesGate = true): RankedUnitDto {
+function unit(archetypeId: string, name: string, colors: string, score: number, passesGate = true, summary = '', cards: string[] | null = null): RankedUnitDto {
   const components = { engine: 0, payoff: 0, fuel: 0, support: 0, depth: 0, mana: 0 };
-  return { id: `${archetypeId}-${colors}`, archetypeId, name, description: '', colors, score, passesGate, failures: [], components };
+  return { id: `${archetypeId}-${colors}`, archetypeId, name, description: '', colors, score, passesGate, failures: [], components, summary, cards };
 }
 
 // Ranked best first, as the API returns them.
 const ranked = [
-  unit('aristocrats', 'Aristocrats', 'B', 90),
+  unit('aristocrats', 'Aristocrats', 'B', 90, true, '19 Vampires · 5 payoffs', ['Blood Artist', 'Bloodghast']),
   unit('aristocrats', 'Aristocrats', 'WB', 80),
-  unit('dragons', 'Dragons', 'R', 70),
+  unit('dragons', 'Dragons', 'R', 70, true, '', ['Shivan Dragon']),
   unit('aristocrats', 'Aristocrats', 'BR', 60),
   unit('dragons', 'Dragons', 'BR', 50),
   unit('elves', 'Elves', 'G', 40, false),
@@ -27,20 +27,20 @@ describe('deck filters', () => {
     expect(ids(['W', 'U'])).toEqual([]);
   });
 
-  it('keeps one archetype, also with colors', () => {
-    const ids = (archetype: string, colors: DeckColor[] = []) => ranked.filter((u) => matchesDeckFilter(u, { colors, archetype })).map((u) => u.id);
-    expect(ids('dragons')).toEqual(['dragons-R', 'dragons-BR']);
-    expect(ids('dragons', ['B'])).toEqual(['dragons-BR']);
+  it('finds decks by theme name, summary or card, also with colors', () => {
+    const ids = (query: string, colors: DeckColor[] = []) => ranked.filter((u) => matchesDeckFilter(u, { colors, query })).map((u) => u.id);
+    expect(ids('dragon')).toEqual(['dragons-R', 'dragons-BR']);
+    expect(ids('vampires')).toEqual(['aristocrats-B']);
+    expect(ids('bloodghast')).toEqual(['aristocrats-B']);
+    expect(ids('  shivan   dragon ')).toEqual(['dragons-R']);
+    // Words match from their start: "ghast" starts no word of any deck.
+    expect(ids('ghast')).toEqual([]);
+    expect(ids('blood')).toEqual(['aristocrats-B']);
+    expect(ids('dragon', ['B'])).toEqual(['dragons-BR']);
+    expect(ids('')).toHaveLength(ranked.length);
     expect(isDeckFiltered(noDeckFilter)).toBe(false);
-    expect(isDeckFiltered({ ...noDeckFilter, archetype: 'elves' })).toBe(true);
-  });
-
-  it('lists every archetype once, by name', () => {
-    expect(archetypesOf(ranked)).toEqual([
-      { id: 'aristocrats', name: 'Aristocrats' },
-      { id: 'dragons', name: 'Dragons' },
-      { id: 'elves', name: 'Elves' },
-    ]);
+    expect(isDeckFiltered({ ...noDeckFilter, query: ' ' })).toBe(false);
+    expect(isDeckFiltered({ ...noDeckFilter, query: 'cat' })).toBe(true);
   });
 });
 

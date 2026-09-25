@@ -17,7 +17,8 @@ public static class MarkdownReportRenderer
         var sb = new StringBuilder();
         var f = deck.Feasibility;
         sb.Append("# ").Append(deck.Unit.Archetype.Name.Get(lang)).Append(" (").Append(deck.Unit.ColorCode).Append(")\n\n");
-        sb.Append(pl ? "Siła" : "Strength").Append(": ").Append(F(deck.Strength)).Append("/100 · ")
+        sb.Append(pl ? "Synergia" : "Synergy").Append(": ").Append(F(deck.Synergy)).Append("/100 (")
+          .Append(F(deck.LinksPerCard)).Append(pl ? " powiązań na kartę) · " : " links per card) · ")
           .Append(pl ? "wykonalność" : "feasibility").Append(": ").Append(F(f.Score)).Append("/100 · ")
           .Append(pl ? "spójność" : "coherence").Append(": ").Append(F(deck.Coherence.Total)).Append("/100 · ")
           .Append(pl ? "lądy" : "lands").Append(": ").Append(deck.LandCount).Append(" · ")
@@ -62,17 +63,17 @@ public static class MarkdownReportRenderer
         return sb.ToString();
     }
 
-    /// <summary>The ranking table; <paramref name="strength"/> (deck strength by unit id) fills the Strength column.</summary>
-    public static string RenderRanking(IReadOnlyList<FeasibilityResult> ranked, CardIndex index, Language lang, IReadOnlyDictionary<string, double>? strength = null)
+    /// <summary>The ranking table; <paramref name="synergy"/> (deck synergy by unit id) fills the Synergy column.</summary>
+    public static string RenderRanking(IReadOnlyList<FeasibilityResult> ranked, CardIndex index, Language lang, IReadOnlyDictionary<string, double>? synergy = null)
     {
         var pl = lang == Language.Pl;
         var sb = new StringBuilder();
-        sb.Append(pl ? "| Archetyp | Kolory | Siła | Wynik | Silnik | Nagrody | Paliwo | Wsparcie | Głębia | Mana | Status |\n" : "| Archetype | Colors | Strength | Score | Engine | Payoff | Fuel | Support | Depth | Mana | Status |\n");
+        sb.Append(pl ? "| Archetyp | Kolory | Synergia | Wynik | Silnik | Nagrody | Paliwo | Wsparcie | Głębia | Mana | Status |\n" : "| Archetype | Colors | Synergy | Score | Engine | Payoff | Fuel | Support | Depth | Mana | Status |\n");
         sb.Append("|---|---|---|---|---|---|---|---|---|---|---|\n");
         foreach (var r in ranked)
         {
             var status = r.PassesGate ? (pl ? "do zbudowania" : "buildable") : string.Join("; ", r.Failures.Select(x => Texts.GateFailure(x, index, lang)));
-            var s = strength is not null && strength.TryGetValue(r.Unit.Id, out var v) ? F(v) : "";
+            var s = synergy is not null && synergy.TryGetValue(r.Unit.Id, out var v) ? F(v) : "";
             sb.Append("| ").Append(r.Unit.Archetype.Name.Get(lang)).Append(" | ").Append(r.Unit.ColorCode).Append(" | ").Append(s).Append(" | ").Append(F(r.Score))
               .Append(" | ").Append(P(r.Engine)).Append(" | ").Append(P(r.Payoff)).Append(" | ").Append(P(r.Fuel)).Append(" | ").Append(P(r.Support))
               .Append(" | ").Append(P(r.Depth)).Append(" | ").Append(P(r.Mana)).Append(" | ").Append(status).Append(" |\n");

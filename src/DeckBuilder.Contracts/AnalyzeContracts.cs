@@ -32,7 +32,10 @@ public sealed record ReportDto(
 
 public sealed record ComponentsDto(double Engine, double Payoff, double Fuel, double Support, double Depth, double Mana);
 
-/// <summary>One archetype in one color combination: <paramref name="Score"/> is its deck's strength when buildable, else its feasibility.</summary>
+/// <summary>
+/// One theme in one color combination: <paramref name="Score"/> is its deck's synergy when buildable, else its feasibility.
+/// <paramref name="Summary"/> says what the deck is built from; <paramref name="Cards"/> names its nonbasic cards (for finding decks by card).
+/// </summary>
 public sealed record RankedUnitDto(
     string Id,
     string ArchetypeId,
@@ -42,7 +45,9 @@ public sealed record RankedUnitDto(
     double Score,
     bool PassesGate,
     IReadOnlyList<string> Failures,
-    ComponentsDto Components);
+    ComponentsDto Components,
+    string Summary = "",
+    IReadOnlyList<string>? Cards = null);
 
 public sealed record WarningDto(string Kind, string Text);
 
@@ -78,7 +83,9 @@ public sealed record DeckDto(
     string Colors,
     double Feasibility,
     double Coherence,
-    double Strength,
+    double Synergy,
+    double LinksPerCard,
+    string Summary,
     int TotalCards,
     int LandCount,
     double AverageMv,

@@ -40,15 +40,8 @@ public class AnalyzeEndpointTests : IClassFixture<IndexedApiFactory>
         var unmatched = Assert.Single(result.Report.Unmatched);
         Assert.Equal("Totally Unknown Card", unmatched.Name);
 
-        Assert.NotEmpty(result.Ranked);
-        // Passing units first, then by score; the tiny fixture collection cannot satisfy any archetype's gate.
-        Assert.All(result.Ranked, r => Assert.False(r.PassesGate));
-        for (var i = 1; i < result.Ranked.Count; i++) Assert.True(result.Ranked[i - 1].Score >= result.Ranked[i].Score);
-        var aristocrats = Assert.Single(result.Ranked, r => r.Id == "aristocrats-B");
-        Assert.Equal("B", aristocrats.Colors);
-        Assert.NotEmpty(aristocrats.Failures);
-        Assert.All(aristocrats.Failures, f => Assert.StartsWith("potrzeba", f));
-        Assert.InRange(aristocrats.Components.Engine, 0, 1);
+        // A dozen fixture cards make no theme: nothing to build, nothing almost there.
+        Assert.Empty(result.Ranked);
         Assert.Empty(result.Decks);
     }
 
@@ -88,7 +81,7 @@ public class AnalyzeEndpointTests : IClassFixture<IndexedApiFactory>
         using var notFound = await client.SendAsync(unknown);
         Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
 
-        using var unbuildable = Post("/api/decks/build", new BuildRequest("4 Lightning Bolt", null, null, "en", "aristocrats-B"), ContractsJsonContext.Default.BuildRequest);
+        using var unbuildable = Post("/api/decks/build", new BuildRequest("4 Lightning Bolt", null, null, "en", "midrange-B"), ContractsJsonContext.Default.BuildRequest);
         using var gated = await client.SendAsync(unbuildable);
         Assert.Equal(HttpStatusCode.NotFound, gated.StatusCode);
     }

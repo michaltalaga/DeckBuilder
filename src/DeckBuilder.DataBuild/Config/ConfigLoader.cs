@@ -17,6 +17,7 @@ public sealed class CompiledConfig
     public required EngineSettings Settings { get; init; }
     public required OracleTagMapEntry[] OracleTagMap { get; init; }
     public required Dictionary<string, int> TagIds { get; init; }
+    public required ThemeConfig Themes { get; init; }
 }
 
 public static class ConfigLoader
@@ -86,8 +87,21 @@ public static class ConfigLoader
         if (archetypes.Select(a => a.Id).Distinct().Count() != archetypes.Count)
             throw new ConfigException("Duplicate archetype ids.");
 
+        var themesPath = Path.Combine(configDir, "themes.yaml");
+        var themes = File.Exists(themesPath) ? Read<ThemeConfig>(deserializer, themesPath) ?? new ThemeConfig() : new ThemeConfig();
+        foreach (var mechanic in themes.Mechanics)
+        {
+            if (string.IsNullOrWhiteSpace(mechanic.Id)) throw new ConfigException($"{themesPath}: a mechanic has no id.");
+            if (mechanic.Members.Count == 0 || mechanic.Payoffs.Count == 0) throw new ConfigException($"{themesPath}: mechanic '{mechanic.Id}' needs members and payoffs.");
+            foreach (var source in mechanic.Members.Concat(mechanic.Payoffs))
+                if (source.Tag is not null && !tagIds.ContainsKey(source.Tag)) throw new ConfigException($"{themesPath}: mechanic '{mechanic.Id}' uses unknown tag '{source.Tag}'.");
+        }
+        if (themes.Mechanics.Select(m => m.Id).Concat(archetypes.Select(a => a.Id)).GroupBy(id => id).Any(g => g.Count() > 1))
+            throw new ConfigException($"{themesPath}: a mechanic id repeats an archetype or another mechanic.");
+
         return new CompiledConfig
         {
+            Themes = themes,
             Tags = tags.ToArray(),
             Rules = rules.ToArray(),
             CompiledRules = compiled.ToArray(),

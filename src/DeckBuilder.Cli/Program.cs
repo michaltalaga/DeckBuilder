@@ -180,8 +180,9 @@ suggestCommand.SetAction(async (parseResult, ct) =>
     var engine = new DeckEngine(index);
     var result = engine.AnalyzeAll(collection, format, parseResult.GetValue(topOption));
     Console.WriteLine();
-    Console.WriteLine(MarkdownReportRenderer.RenderRanking(result.Ranked, index, lang, result.Strength));
+    Console.WriteLine(MarkdownReportRenderer.RenderRanking(result.Ranked, index, lang, result.Synergy));
     if (result.Merged.Count > 0) Console.WriteLine($"dropped, second color barely used: {string.Join(", ", result.Merged)}");
+    if (result.Duplicates.Count > 0) Console.WriteLine($"dropped, same cards as a stronger deck: {string.Join(", ", result.Duplicates.Select(d => d.Key + " (" + d.Value + ")"))}");
 
     var outDir = parseResult.GetValue(reportOutOption);
     if (outDir is not null) Directory.CreateDirectory(outDir);
@@ -197,7 +198,7 @@ suggestCommand.SetAction(async (parseResult, ct) =>
         await File.WriteAllTextAsync(Path.Combine(outDir, deck.Id + ".md"), markdown, ct);
         await File.WriteAllTextAsync(Path.Combine(outDir, deck.Id + ".moxfield.txt"), DeckExporter.Export(deck, ExportFormat.Moxfield), ct);
         await File.WriteAllTextAsync(Path.Combine(outDir, deck.Id + ".archidekt.txt"), DeckExporter.Export(deck, ExportFormat.Archidekt), ct);
-        Console.WriteLine($"{deck.Id}: strength {deck.Strength:0.0}, feasibility {f.Score:0.0}, coherence {deck.Coherence.Total:0.0}, {deck.TotalCards} cards, {deck.Warnings.Count} warnings -> {outDir}");
+        Console.WriteLine($"{deck.Id}: synergy {deck.Synergy:0.0} ({deck.LinksPerCard:0.0} links per card), feasibility {f.Score:0.0}, coherence {deck.Coherence.Total:0.0}, {deck.TotalCards} cards, {deck.Warnings.Count} warnings -> {outDir}");
     }
     return 0;
 });

@@ -100,46 +100,43 @@ public class EngineTests
     {
         var (_, _, engine) = Setup();
         var ids = engine.Units.Select(u => u.Id).ToList();
-        Assert.Contains("aristocrats-B", ids);
-        Assert.Contains("aristocrats-WB", ids);
-        Assert.Contains("aristocrats-BR", ids);
-        Assert.DoesNotContain("aristocrats-WBR", ids);
-        Assert.Contains("gates-WUG", ids);
-        Assert.DoesNotContain("ramp-UB", ids);
+        Assert.Contains("sacrifice-B", ids);
+        Assert.Contains("sacrifice-WB", ids);
+        Assert.Contains("sacrifice-BR", ids);
+        Assert.DoesNotContain("sacrifice-WBR", ids);
+        // Themes come from the cards: the pool's Zombies and the Zombie that rewards them make a tribe.
+        Assert.Contains("typal-zombie-B", ids);
+        Assert.All(engine.Units, u => Assert.NotNull(u.Archetype.Theme));
     }
 
     [Fact]
-    public void PlansGenericStrategiesInEveryColorAndPair()
+    public void PlansThemesInEveryColorAndPair()
     {
         var (_, _, engine) = Setup();
-        var midrange = engine.Units.Where(u => u.Archetype.Id == "midrange").ToList();
-        Assert.Equal(5 + 10, midrange.Count);
-        Assert.Contains(midrange, u => u.Id == "midrange-B");
-        Assert.Contains(midrange, u => u.Id == "midrange-UB");
-        Assert.Contains(midrange, u => u.Id == "midrange-RG");
+        var sacrifice = engine.Units.Where(u => u.Archetype.Id == "sacrifice").ToList();
+        Assert.Equal(5 + 10, sacrifice.Count);
+        Assert.Contains(sacrifice, u => u.Id == "sacrifice-UB");
+        Assert.Contains(sacrifice, u => u.Id == "sacrifice-RG");
         // Every color of such a unit is core: no splash, so no double-pip penalty.
-        Assert.All(midrange, u => Assert.Equal(Color.None, u.SecondaryColors));
+        Assert.All(sacrifice, u => Assert.Equal(Color.None, u.SecondaryColors));
     }
 
     [Fact]
-    public void AristocratsPassesItsGateAndRanksFirst()
+    public void SacrificeThemePassesItsGateAndThemesWithoutPayoffsDoNotExist()
     {
         var (index, collection, engine) = Setup();
         var result = engine.AnalyzeAll(collection, null);
-        var top = result.Ranked[0];
-        Assert.True(top.PassesGate);
-        Assert.Equal("aristocrats", top.Unit.Archetype.Id);
-        Assert.True(top.Score > 50, MarkdownReportRenderer.RenderRanking(result.Ranked, index, Language.En));
-        var lifegain = result.Ranked.First(r => r.Unit.Id == "lifegain-W");
-        Assert.False(lifegain.PassesGate);
-        Assert.NotEmpty(lifegain.Failures);
+        Assert.Contains(result.Ranked, r => r.Unit.Id == "sacrifice-B" && r.PassesGate);
+        Assert.True(result.Synergy["sacrifice-B"] > 0, MarkdownReportRenderer.RenderRanking(result.Ranked, index, Language.En, result.Synergy));
+        // Nothing in the pool rewards gaining life, so there is no lifegain theme at all.
+        Assert.DoesNotContain(engine.Units, u => u.Archetype.Id == "lifegain");
     }
 
     [Fact]
     public void BuildsAValidSixtyCardDeck()
     {
         var (index, collection, engine) = Setup();
-        var feasibility = engine.Score(engine.Units.First(u => u.Id == "aristocrats-B"), collection, null);
+        var feasibility = engine.Score(engine.Units.First(u => u.Id == "sacrifice-B"), collection, null);
         var deck = engine.Build(feasibility, null);
 
         Assert.Equal(60, deck.TotalCards);
@@ -153,8 +150,8 @@ public class EngineTests
         Assert.Equal(3, deck.Spells.First(e => e.Card.Name == "Zulaport Cutthroat").Copies);
         Assert.Equal(deck.LandCount, deck.Basics[Color.B]);
         Assert.All(deck.Spells, e => Assert.Equal(e.Copies, e.Picks.Count));
-        var sacQuota = deck.QuotaStatus.First(q => q.Quota.Key.Contains("sac-outlet"));
-        Assert.True(sacQuota.Have >= 4);
+        var memberQuota = deck.QuotaStatus.First(q => q.Quota.Key == "tag:theme:sacrifice");
+        Assert.True(memberQuota.Have >= memberQuota.Quota.Min);
         Assert.True(deck.Coherence.Total > 0);
         Assert.DoesNotContain(deck.Warnings, w => w.Kind == WarningKind.PaddedWithBasics);
     }
@@ -163,7 +160,7 @@ public class EngineTests
     public void TwoColorVariantUsesDualLandsAndSplitsBasics()
     {
         var (index, collection, engine) = Setup();
-        var feasibility = engine.Score(engine.Units.First(u => u.Id == "aristocrats-WB"), collection, null);
+        var feasibility = engine.Score(engine.Units.First(u => u.Id == "sacrifice-WB"), collection, null);
         var deck = engine.Build(feasibility, null);
         Assert.Equal(60, deck.TotalCards);
         Assert.Contains(deck.NonbasicLands, e => e.Card.Name == "Orzhov Basilica" && e.Copies == 2);
@@ -178,7 +175,7 @@ public class EngineTests
     {
         var index = Synthetic.Index(AristocratsPool.Cards());
         var engine = new DeckEngine(index);
-        var unit = engine.Units.First(u => u.Id == "aristocrats-B");
+        var unit = engine.Units.First(u => u.Id == "sacrifice-B");
 
         var owned = AristocratsPool.Owned();
         var collectionA = Synthetic.Collection(index, owned);
@@ -198,9 +195,9 @@ public class EngineTests
     public void PadsWithBasicsWhenThePoolIsThin()
     {
         var index = Synthetic.Index(AristocratsPool.Cards());
-        var collection = Synthetic.Collection(index, ("Viscera Seer", 4), ("Blood Artist", 4), ("Carrion Feeder", 2), ("Bloodthrone Vampire", 1));
+        var collection = Synthetic.Collection(index, ("Viscera Seer", 4), ("Blood Artist", 4), ("Carrion Feeder", 2), ("Bloodthrone Vampire", 1), ("Doomed Dissenter", 1));
         var engine = new DeckEngine(index);
-        var unit = engine.Units.First(u => u.Id == "aristocrats-B");
+        var unit = engine.Units.First(u => u.Id == "sacrifice-B");
         var feasibility = engine.Score(unit, collection, null);
         Assert.True(feasibility.PassesGate);
         var deck = engine.Build(feasibility, null);
@@ -216,7 +213,7 @@ public class EngineTests
         var index = Synthetic.Index(cards);
         var collection = Synthetic.Collection(index, AristocratsPool.Owned());
         var engine = new DeckEngine(index);
-        var unit = engine.Units.First(u => u.Id == "aristocrats-B");
+        var unit = engine.Units.First(u => u.Id == "sacrifice-B");
         var feasibility = engine.Score(unit, collection, Format.Modern);
         var deck = engine.Build(feasibility, Format.Modern);
         Assert.Equal(60, deck.TotalCards);
@@ -226,7 +223,7 @@ public class EngineTests
     public void ExportsEveryPasteFormat()
     {
         var (_, collection, engine) = Setup();
-        var deck = engine.Build(engine.Score(engine.Units.First(u => u.Id == "aristocrats-B"), collection, null), null);
+        var deck = engine.Build(engine.Score(engine.Units.First(u => u.Id == "sacrifice-B"), collection, null), null);
         var moxfield = DeckExporter.Export(deck, ExportFormat.Moxfield);
         var archidekt = DeckExporter.Export(deck, ExportFormat.Archidekt);
         Assert.Contains("4 Viscera Seer (TST) 1", moxfield);

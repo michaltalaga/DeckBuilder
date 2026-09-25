@@ -13,17 +13,13 @@ public class ConfigTests
         var config = ConfigLoader.Load(TestPaths.ConfigDir);
         Assert.True(config.Tags.Length >= 25);
         Assert.True(config.Rules.Length >= 30);
-        Assert.Equal(13, config.Archetypes.Length);
+        // No hand-written archetypes: every deck is a theme derived from card data and config/themes.yaml.
+        Assert.Empty(config.Archetypes);
         Assert.Equal(0.35, config.Settings.Feasibility.EngineWeight);
-        // The generic strategies are built in every color and pair.
-        Assert.All(config.Archetypes.Where(a => a.Id is "midrange" or "control" or "aggro" or "tokens" or "counters" or "spells"),
-            a => Assert.True(a.Colors.IsAnyCore, a.Id));
-        Assert.False(config.Archetypes.Single(a => a.Id == "ramp").Colors.IsAnyCore);
-        Assert.All(config.Archetypes, a => Assert.NotEmpty(a.Engines));
-        Assert.All(config.Archetypes.SelectMany(a => a.Engines.Concat(a.Payoffs).Concat(a.Fuel).Concat(a.Support).Concat(a.Avoid)),
-            s => Assert.True(s.Tag is null || s.TagId >= 0, s.Label));
-        Assert.Contains(config.Archetypes, a => a.Id == "gates" && a.LandGate is not null && a.LandGateMinCopies == 8);
-        Assert.Contains(config.Archetypes.SelectMany(a => a.Quotas), q => q.Match.Group == "fuel");
+        Assert.Contains(config.Themes.Mechanics, m => m.Id == "lifegain" && m.Members.Count > 0 && m.Payoffs.Count > 0);
+        Assert.Contains("white", config.Themes.Skip);
+        Assert.Equal("Auras", config.Themes.Names["aura"].En);
+        Assert.Equal(15, config.Themes.Settings.MinMembers);
     }
 
     [Fact]

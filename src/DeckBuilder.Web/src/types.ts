@@ -90,6 +90,10 @@ export interface RankedUnitDto {
   passesGate: boolean;
   failures: string[];
   components: ComponentsDto;
+  /** What a buildable deck is built from, e.g. "19 Vampires · 5 payoffs · also Lifegain"; empty otherwise. */
+  summary: string;
+  /** Names of a buildable deck's nonbasic cards; null otherwise. */
+  cards: string[] | null;
 }
 
 export interface WarningDto {
@@ -148,8 +152,11 @@ export interface DeckDto {
   colors: string;
   feasibility: number;
   coherence: number;
-  /** 0-100: how good the built deck is; the ranking order. */
-  strength: number;
+  /** 0-100: how much the cards work together; the ranking order. */
+  synergy: number;
+  /** Average number of other cards in the deck each nonland card works with. */
+  linksPerCard: number;
+  summary: string;
   totalCards: number;
   landCount: number;
   averageMv: number;

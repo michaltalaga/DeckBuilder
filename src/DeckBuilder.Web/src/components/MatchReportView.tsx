@@ -1,10 +1,10 @@
 import { useT } from '../i18n';
 import type { ParsedInfo, ReportDto } from '../types';
-import { Alert, Chip } from './Ui';
+import { Chip } from './Ui';
 
 export default function MatchReportView({ report, parsed }: { report: ReportDto; parsed: ParsedInfo }) {
   const t = useT();
-  const arena = parsed.arena;
+  const arena = parsed.providerId === 'arena';
   const providerName = parsed.providerId === 'collections' ? t('collections.provider') : parsed.providerName;
   return (
     <>
@@ -33,19 +33,6 @@ export default function MatchReportView({ report, parsed }: { report: ReportDto;
         )}
       </div>
 
-      {arena && (
-        <Alert severity={arena.snapshot ? 'info' : 'warning'} className="mb-3">
-          {arena.snapshot ? t('collection.arena.snapshot', arena.snapshotCards) : t('collection.arena.partial', arena.decks, arena.cardPools)}
-          {!arena.snapshot && arena.deckNames.length > 0 && (
-            <span className="muted">
-              {' '}
-              ({arena.deckNames.slice(0, 12).join(', ')}
-              {arena.deckNames.length > 12 ? ', …' : ''})
-            </span>
-          )}
-        </Alert>
-      )}
-
       {report.fuzzy.length > 0 && (
         <details className="details">
           <summary>
@@ -73,9 +60,14 @@ export default function MatchReportView({ report, parsed }: { report: ReportDto;
           <ul>
             {report.unmatched.map((u) => (
               <li key={u.line}>
-                <span className="muted">
-                  {t('collection.line')} {u.line}:
-                </span>{' '}
+                {/* Arena rows have no lines to point at. */}
+                {!arena && (
+                  <>
+                    <span className="muted">
+                      {t('collection.line')} {u.line}:
+                    </span>{' '}
+                  </>
+                )}
                 {u.name} ×{u.quantity}
                 {u.suggestion && (
                   <span className="muted">

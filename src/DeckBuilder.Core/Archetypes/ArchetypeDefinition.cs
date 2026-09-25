@@ -28,12 +28,18 @@ public sealed class ArchetypeDefinition
 
 public sealed class ColorRule
 {
-    /// <summary>Single color letter, e.g. "B".</summary>
+    /// <summary>The <see cref="Core"/> of a strategy built in every color and every combination up to <see cref="MaxColors"/>.</summary>
+    public const string AnyCore = "any";
+
+    /// <summary>Single color letter, e.g. "B", or <see cref="AnyCore"/>.</summary>
     public string Core { get; set; } = "";
     public string[] Secondary { get; set; } = [];
     public int MaxColors { get; set; } = 2;
 
-    public Color CoreColor => Model.Colors.Parse(Core);
+    public bool IsAnyCore => string.Equals(Core, AnyCore, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The core color; none for <see cref="AnyCore"/> strategies, whose colors all count as core.</summary>
+    public Color CoreColor => IsAnyCore ? Color.None : Model.Colors.Parse(Core);
     public Color SecondaryColors => Model.Colors.Parse(string.Concat(Secondary));
 }
 

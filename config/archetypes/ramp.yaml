@@ -1,0 +1,23 @@
+id: ramp
+name: { en: "Ramp", pl: "Rampa" }
+description:
+  en: "Accelerate your mana with dorks and land search, then cast big threats years ahead of the opponent's curve."
+  pl: "Przyspieszaj manę elfami i szukaniem lądów, a potem rzucaj wielkie zagrożenia na długo przed przeciwnikiem."
+colors: { core: G, secondary: [W, U, B, R], maxColors: 2 }
+requirements:
+  engines:
+    - { tag: ramp, minCards: 5, weight: 3.0 }
+  payoffs:
+    - { type: Creature, mvMin: 5, weight: 2.0 }
+    - { role: Finisher, weight: 1.5 }
+  fuel:
+    - { tag: card-draw, weight: 0.8 }
+  support:
+    - { tag: removal-creature, weight: 1.0 }
+    - { tag: board-wipe, weight: 0.5 }
+quotas:
+  - { tag: ramp, min: 8, priority: 3 }
+  - { mvMin: 5, min: 6, priority: 2 }
+  - { role: Removal, min: 4, priority: 2 }
+curve: { "1": 2, "2": 10, "3": 8, "4": 6, "5+": 10 }
+lands: { min: 24, max: 25 }

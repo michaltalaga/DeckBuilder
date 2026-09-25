@@ -1,0 +1,26 @@
+id: tokens
+name: { en: "Tokens", pl: "Żetony" }
+description:
+  en: "Go wide with creature tokens, then make them all bigger with anthems and overruns, or drain the opponent with them."
+  pl: "Wystaw wiele żetonów stworów, a potem wzmocnij je wszystkie hymnami i nawałnicami albo wysysaj nimi życie przeciwnika."
+colors: { core: any, maxColors: 2 }
+requirements:
+  engines:
+    - { tag: token-maker, minCards: 5, weight: 3.0 }
+  payoffs:
+    - { tag: mass-pump, weight: 2.5 }
+    - { tag: drain, weight: 1.0 }
+  fuel:
+    - { tag: sac-outlet, weight: 0.5 }
+    - { role: CheapCreature, weight: 0.5 }
+  support:
+    - { tag: removal-creature, weight: 1.0 }
+    - { tag: card-draw, weight: 0.5 }
+  avoid:
+    - { tag: board-wipe, weight: -3.0, hardExclude: true }
+quotas:
+  - { tag: token-maker, min: 10, priority: 3 }
+  - { tag: mass-pump, min: 3, priority: 2 }
+  - { role: Removal, min: 4, priority: 2 }
+curve: { "1": 4, "2": 10, "3": 10, "4": 8, "5+": 2 }
+lands: { min: 22, max: 24 }

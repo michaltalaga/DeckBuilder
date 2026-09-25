@@ -1,6 +1,9 @@
 namespace DeckBuilder.Core.Model;
 
-/// <summary>Constructed formats supported by the legality filter; the order fixes the bit layout of the legality mask.</summary>
+/// <summary>
+/// Constructed formats supported by the legality filter; the order fixes the bit layout of the legality mask.
+/// Historic and Timeless are MTG Arena's: Scryfall marks a card legal there only when it is on Arena.
+/// </summary>
 public enum Format
 {
     Standard = 0,
@@ -10,13 +13,19 @@ public enum Format
     Vintage = 4,
     Pauper = 5,
     Commander = 6,
+    Historic = 7,
+    Timeless = 8,
 }
 
 public static class Formats
 {
-    public static readonly string[] Keys = ["standard", "pioneer", "modern", "legacy", "vintage", "pauper", "commander"];
+    public static readonly string[] Keys = ["standard", "pioneer", "modern", "legacy", "vintage", "pauper", "commander", "historic", "timeless"];
 
-    public static readonly Format[] All = [Format.Standard, Format.Pioneer, Format.Modern, Format.Legacy, Format.Vintage, Format.Pauper, Format.Commander];
+    public static readonly Format[] All =
+    [
+        Format.Standard, Format.Pioneer, Format.Modern, Format.Legacy, Format.Vintage, Format.Pauper, Format.Commander,
+        Format.Historic, Format.Timeless,
+    ];
 
     public static string Key(Format f) => Keys[(int)f];
 

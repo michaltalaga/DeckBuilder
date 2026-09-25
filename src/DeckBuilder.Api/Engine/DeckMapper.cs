@@ -36,10 +36,7 @@ public static class DeckMapper
     }
 
     public static ParsedInfo ToParsedInfo(ParsedCollection parsed)
-        => new(parsed.ProviderId, parsed.ProviderName, parsed.Arena is { } a ? ToArenaInfo(a) : null);
-
-    public static ArenaInfo ToArenaInfo(Core.Arena.ArenaImportInfo info)
-        => new(info.Snapshot, info.SnapshotCards, info.Decks, info.CardPools, info.DeckNames);
+        => new(parsed.ProviderId, parsed.ProviderName);
 
     public static ReportDto ToReport(MatchReport report) => new(
         report.TotalRows,
@@ -100,7 +97,10 @@ public static class DeckMapper
             deck.CurveTarget,
             Colors.Each(unit.Colors).Select(c => new SourceDto(Colors.Letter(c).ToString(), deck.SourcesFor(c))).ToList(),
             deck.QuotaStatus.Select(q => new QuotaDto(Texts.Selector(q.Quota.Match, index, lang), q.Have, q.Quota.Min)).ToList(),
-            new ExportDto(DeckExporter.Export(deck, ExportFormat.Moxfield), DeckExporter.Export(deck, ExportFormat.Archidekt)));
+            new ExportDto(
+                DeckExporter.Export(deck, ExportFormat.Moxfield),
+                DeckExporter.Export(deck, ExportFormat.Archidekt),
+                DeckExporter.Export(deck, ExportFormat.Arena)));
     }
 
     private static EntryDto ToEntry(DeckEntry e, CardIndex index, Language lang)

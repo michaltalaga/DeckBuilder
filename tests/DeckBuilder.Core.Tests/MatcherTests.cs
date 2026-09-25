@@ -120,6 +120,26 @@ public class MatcherTests
         Assert.Null(unmatched.Suggestion);
     }
 
+    [Fact]
+    public void ArenaCardsFallBackToArenasExactNameAndAreNeverGuessed()
+    {
+        var rows = new List<CollectionRow>
+        {
+            // A printing the index has no Arena id for.
+            new(1, "Lightning Bolt", 2, null, null, null, Finish.Unknown, null, 88888),
+            // One letter off an index card: a different, digital-only card rather than a typo.
+            new(2, "Lightning Bolts", 1, null, null, null, Finish.Unknown, null, 88889),
+            new(3, "", 1, null, null, null, Finish.Unknown, null, 88890),
+        };
+        var collection = new CollectionMatcher(BuildIndex()).Match(rows);
+
+        var owned = Assert.Single(collection.Cards);
+        Assert.Equal(("Lightning Bolt", 2), (owned.Card.Name, owned.Quantity));
+        Assert.Equal(MatchMethod.ExactName, owned.Printings[0].Method);
+        Assert.Empty(collection.Report.Fuzzy);
+        Assert.Equal([("Lightning Bolts", (string?)null), ("Arena #88890", null)], collection.Report.Unmatched.Select(u => (u.Name, u.Suggestion)));
+    }
+
     private sealed class FakeLookup : IPrintingLookup
     {
         private readonly Dictionary<(string, string), (int, string)> _entries = new();

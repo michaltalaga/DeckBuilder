@@ -39,10 +39,11 @@ public sealed class CollectionMatcher
             if (cardId == Excluded) continue;
             if (cardId < 0)
             {
-                if (row.ArenaId is { } unknownArenaId && row.Name.Length == 0)
+                if (row.ArenaId is { } unknownArenaId)
                 {
-                    // An Arena card id the index cannot place: a digital-only card, or a printing Scryfall has no arena_id for.
-                    report.Unmatched.Add(new UnmatchedRow(row.Line, "Arena #" + unknownArenaId.ToString(CultureInfo.InvariantCulture), row.Quantity, null, 0));
+                    // An Arena card the index cannot place, by id or by Arena's exact name: a digital-only card.
+                    var name = row.Name.Length > 0 ? row.Name : "Arena #" + unknownArenaId.ToString(CultureInfo.InvariantCulture);
+                    report.Unmatched.Add(new UnmatchedRow(row.Line, name, row.Quantity, null, 0));
                     continue;
                 }
                 var (suggestion, d) = Suggest(row.Name);
@@ -66,7 +67,7 @@ public sealed class CollectionMatcher
 
     private (int cardId, MatchMethod method, string? printingId, int distance) Resolve(CollectionRow row, MatchReport report)
     {
-        // 0. MTG Arena card id (grpId) from an Arena log; such rows have no name to fall back to.
+        // 0. MTG Arena card id (grpId). A printing the index has no Arena id for falls back to its name, when Arena gave one.
         if (row.ArenaId is { } arenaId)
         {
             if (_arenaIds.TryResolve(arenaId, out var byArena)) return (byArena, MatchMethod.ArenaId, null, 0);
@@ -97,6 +98,9 @@ public sealed class CollectionMatcher
         // 4. A single face name of a multi-face card.
         var byFace = _index.FindByFaceName(key);
         if (byFace.Count > 0) return (Pick(byFace), MatchMethod.FaceName, null, 0);
+
+        // Arena names are exact: a near miss is a different, digital-only card, not a typo.
+        if (row.ArenaId is not null) return (-1, MatchMethod.ExactName, null, 0);
 
         // 5. Fuzzy.
         var (fuzzyId, distance) = FindFuzzy(key);

@@ -149,8 +149,11 @@ public static class IndexWriter
         var blob = PrintingIdBlob(cards);
         var arenaBlob = arenaIds.ToBytes();
 
+        // The version hashes the content only: no version, and no build time.
+        var builtAt = meta.BuiltAt;
         doc.Version = "";
         meta.Version = "";
+        meta.BuiltAt = "";
         meta.CardCount = cards.Count;
         meta.PrintingCount = printings.Count;
         var cardsBytes = IndexBinary.Write(doc);
@@ -170,6 +173,7 @@ public static class IndexWriter
 
         doc.Version = version;
         meta.Version = version;
+        meta.BuiltAt = builtAt;
         cardsBytes = IndexBinary.WriteGzip(doc);
         metaBytes = JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta);
 

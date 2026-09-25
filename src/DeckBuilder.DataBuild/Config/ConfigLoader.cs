@@ -123,8 +123,9 @@ public static class ConfigLoader
     private static ArchetypeDefinition CompileArchetype(ArchetypeYaml yaml, string file, Dictionary<string, int> tagIds)
     {
         if (string.IsNullOrWhiteSpace(yaml.Id)) throw new ConfigException($"{file}: archetype has no id.");
-        var core = Colors.Parse(yaml.Colors.Core);
-        if (Colors.Count(core) != 1) throw new ConfigException($"{file}: colors.core must be a single color letter.");
+        var anyCore = string.Equals(yaml.Colors.Core, ColorRule.AnyCore, StringComparison.OrdinalIgnoreCase);
+        if (!anyCore && Colors.Count(Colors.Parse(yaml.Colors.Core)) != 1)
+            throw new ConfigException($"{file}: colors.core must be a single color letter or \"{ColorRule.AnyCore}\".");
         foreach (var s in yaml.Colors.Secondary)
             if (Colors.Count(Colors.Parse(s)) != 1) throw new ConfigException($"{file}: colors.secondary entry '{s}' is not a color letter.");
         if (yaml.Colors.MaxColors is < 1 or > 3) throw new ConfigException($"{file}: colors.maxColors must be 1..3.");
@@ -134,7 +135,12 @@ public static class ConfigLoader
             Id = yaml.Id,
             Name = yaml.Name.En.Length == 0 ? LocalizedText.Of(yaml.Id) : yaml.Name,
             Description = yaml.Description ?? new LocalizedText(),
-            Colors = new ColorRule { Core = yaml.Colors.Core.ToUpperInvariant(), Secondary = yaml.Colors.Secondary.Select(s => s.ToUpperInvariant()).ToArray(), MaxColors = yaml.Colors.MaxColors },
+            Colors = new ColorRule
+            {
+                Core = anyCore ? ColorRule.AnyCore : yaml.Colors.Core.ToUpperInvariant(),
+                Secondary = anyCore ? [] : yaml.Colors.Secondary.Select(s => s.ToUpperInvariant()).ToArray(),
+                MaxColors = yaml.Colors.MaxColors,
+            },
             Engines = yaml.Requirements.Engines.Select(s => CompileSelector(s, file, tagIds)).ToArray(),
             Payoffs = yaml.Requirements.Payoffs.Select(s => CompileSelector(s, file, tagIds)).ToArray(),
             Fuel = yaml.Requirements.Fuel.Select(s => CompileSelector(s, file, tagIds)).ToArray(),

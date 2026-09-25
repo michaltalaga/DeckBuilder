@@ -1,18 +1,10 @@
-import { clearEverything, setFormat, setLang, setTheme, signIn, signOut } from '../actions';
+import { clearEverything, setLang, setTheme, signIn, signOut } from '../actions';
+import FormatSelect from '../components/FormatSelect';
 import { Icon } from '../components/Icons';
 import { Paper } from '../components/Ui';
 import { useT } from '../i18n';
 import { useAppState, type Lang } from '../store';
 import type { Theme } from '../theme';
-
-const formats: [string, string][] = [
-  ['standard', 'Standard'],
-  ['pioneer', 'Pioneer'],
-  ['modern', 'Modern'],
-  ['legacy', 'Legacy'],
-  ['vintage', 'Vintage'],
-  ['pauper', 'Pauper'],
-];
 
 export default function SettingsPage() {
   const s = useAppState();
@@ -56,14 +48,7 @@ export default function SettingsPage() {
         </label>
         <label className="field">
           <span>{t('settings.format')}</span>
-          <select className="select" value={s.format ?? 'any'} onChange={(e) => void setFormat(e.target.value === 'any' ? null : e.target.value)}>
-            <option value="any">{t('settings.format.any')}</option>
-            {formats.map(([key, name]) => (
-              <option key={key} value={key}>
-                {name}
-              </option>
-            ))}
-          </select>
+          <FormatSelect />
         </label>
         <label className="field">
           <span>{t('settings.theme')}</span>

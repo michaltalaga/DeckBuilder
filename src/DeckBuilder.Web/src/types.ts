@@ -35,18 +35,9 @@ export interface BuildRequest {
   collectionIds?: string[] | null;
 }
 
-export interface ArenaInfo {
-  snapshot: boolean;
-  snapshotCards: number;
-  decks: number;
-  cardPools: number;
-  deckNames: string[];
-}
-
 export interface ParsedInfo {
   providerId: string;
   providerName: string;
-  arena?: ArenaInfo | null;
 }
 
 export interface FuzzyDto {
@@ -146,6 +137,8 @@ export interface QuotaDto {
 export interface ExportDto {
   moxfield: string;
   archidekt: string;
+  /** For MTG Arena's deck import: a "Deck" line, then "4 Name" lines without sets. */
+  arena: string;
 }
 
 export interface DeckDto {
@@ -182,10 +175,11 @@ export interface AnalyzeResponse {
   error?: string | null;
 }
 
-export interface ArenaParseResponse {
+/** The collection of the MTG Arena client running on the server's machine, as the compact Arena JSON. */
+export interface ArenaCollectionResponse {
   text: string;
-  info: ArenaInfo;
   cards: number;
+  copies: number;
 }
 
 // Collections: piles of owned cards kept per account.

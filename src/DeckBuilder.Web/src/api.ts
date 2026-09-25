@@ -1,7 +1,7 @@
 import type {
   AnalyzeRequest,
   AnalyzeResponse,
-  ArenaParseResponse,
+  ArenaCollectionResponse,
   BuildRequest,
   CardChangeResult,
   CardHit,
@@ -90,13 +90,9 @@ export async function buildDeck(request: BuildRequest): Promise<DeckDto | null> 
   }
 }
 
-/** Streams Player.log files to the API; only the compact JSON comes back. */
-export async function parseArenaLogs(files: File[]): Promise<ArenaParseResponse> {
-  const form = new FormData();
-  for (const file of files) form.append('files', file, file.name);
-  const response = await fetch('/api/arena/parse', { method: 'POST', headers: xhr, body: form, credentials: 'same-origin' });
-  if (!response.ok) throw new ApiError(response.status, await problemTitle(response));
-  return (await response.json()) as ArenaParseResponse;
+/** The collection of MTG Arena running on this machine; throws ApiError 422 with a code ('arena-not-running', …) when it cannot be read. */
+export function readArenaCollection(): Promise<ArenaCollectionResponse> {
+  return send<ArenaCollectionResponse>('GET', '/api/arena/collection');
 }
 
 export async function logout(): Promise<void> {
@@ -141,6 +137,11 @@ export function deleteCollection(id: string): Promise<void> {
 /** Throws ApiError with the parse error code as message (422) when the text is not a collection. */
 export function importIntoCollection(id: string, text: string, provider: string | null, mode: ImportMode): Promise<ImportResult> {
   return send<ImportResult>('POST', `/api/collections/${encodeURIComponent(id)}/import`, { text, provider, mode });
+}
+
+/** Replaces the collection's cards with the MTG Arena collection; errors as in readArenaCollection. */
+export function syncCollectionFromArena(id: string): Promise<ImportResult> {
+  return send<ImportResult>('POST', `/api/collections/${encodeURIComponent(id)}/arena`);
 }
 
 /** Adds copies of a card by name; throws ApiError 422 ('unknown-card') for names the index does not know. */

@@ -1,0 +1,27 @@
+id: spells
+name: { en: "Spells", pl: "Czary" }
+description:
+  en: "Cheap instants and sorceries that trigger prowess-style creatures: burn, cantrips and counters fuel every attack."
+  pl: "Tanie natychmiasty i czary, które uruchamiają stwory w stylu prowess: ogień, tanie dobieranie i kontry napędzają każdy atak."
+colors: { core: any, maxColors: 2 }
+requirements:
+  engines:
+    - { tag: spell-cast-trigger, minCards: 4, weight: 3.0 }
+  payoffs:
+    - { tag: spell-cast-trigger, type: Creature, weight: 1.0 }
+  fuel:
+    - { type: Instant, mvMax: 2, weight: 1.0 }
+    - { type: Sorcery, mvMax: 2, weight: 0.8 }
+    - { tag: card-draw, mvMax: 2, weight: 1.0 }
+    - { tag: burn, weight: 1.0 }
+  support:
+    - { tag: counterspell, weight: 0.8 }
+    - { role: CheapInteraction, weight: 0.5 }
+  avoid:
+    - { mvMin: 5, weight: -2.0 }
+quotas:
+  - { tag: spell-cast-trigger, min: 8, priority: 3 }
+  - { type: Instant, min: 10, priority: 2 }
+  - { type: Sorcery, min: 4, priority: 1 }
+curve: { "1": 10, "2": 14, "3": 8, "4": 4, "5+": 0 }
+lands: { min: 20, max: 22 }

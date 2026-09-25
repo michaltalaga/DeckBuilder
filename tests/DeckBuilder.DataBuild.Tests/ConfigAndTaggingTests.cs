@@ -13,8 +13,12 @@ public class ConfigTests
         var config = ConfigLoader.Load(TestPaths.ConfigDir);
         Assert.True(config.Tags.Length >= 25);
         Assert.True(config.Rules.Length >= 30);
-        Assert.Equal(6, config.Archetypes.Length);
+        Assert.Equal(13, config.Archetypes.Length);
         Assert.Equal(0.35, config.Settings.Feasibility.EngineWeight);
+        // The generic strategies are built in every color and pair.
+        Assert.All(config.Archetypes.Where(a => a.Id is "midrange" or "control" or "aggro" or "tokens" or "counters" or "spells"),
+            a => Assert.True(a.Colors.IsAnyCore, a.Id));
+        Assert.False(config.Archetypes.Single(a => a.Id == "ramp").Colors.IsAnyCore);
         Assert.All(config.Archetypes, a => Assert.NotEmpty(a.Engines));
         Assert.All(config.Archetypes.SelectMany(a => a.Engines.Concat(a.Payoffs).Concat(a.Fuel).Concat(a.Support).Concat(a.Avoid)),
             s => Assert.True(s.Tag is null || s.TagId >= 0, s.Label));
@@ -25,14 +29,32 @@ public class ConfigTests
     [Fact]
     public void RejectsUnknownTags()
     {
+        var ex = Assert.Throws<ConfigException>(() => LoadArchetype("id: bad\nname: { en: Bad }\ncolors: { core: B }\nrequirements:\n  engines: [ { tag: no-such-tag } ]\n"));
+        Assert.Contains("no-such-tag", ex.Message);
+    }
+
+    [Fact]
+    public void AcceptsAnyAsCoreColorButNotSeveralColors()
+    {
+        var archetype = LoadArchetype("id: good\nname: { en: Good }\ncolors: { core: Any, secondary: [W], maxColors: 2 }\nrequirements:\n  engines: [ { role: Removal } ]\n");
+        Assert.True(archetype.Colors.IsAnyCore);
+        Assert.Equal(Color.None, archetype.Colors.CoreColor);
+        Assert.Empty(archetype.Colors.Secondary);
+
+        var ex = Assert.Throws<ConfigException>(() => LoadArchetype("id: bad\nname: { en: Bad }\ncolors: { core: WU }\nrequirements:\n  engines: [ { role: Removal } ]\n"));
+        Assert.Contains("colors.core", ex.Message);
+    }
+
+    /// <summary>Compiles one archetype file next to the real tags.</summary>
+    private static Core.Archetypes.ArchetypeDefinition LoadArchetype(string yaml)
+    {
         var dir = Path.Combine(Path.GetTempPath(), "deckbuilder-cfg-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(dir, "archetypes"));
         File.Copy(Path.Combine(TestPaths.ConfigDir, "tags.yaml"), Path.Combine(dir, "tags.yaml"));
-        File.WriteAllText(Path.Combine(dir, "archetypes", "bad.yaml"), "id: bad\nname: { en: Bad }\ncolors: { core: B }\nrequirements:\n  engines: [ { tag: no-such-tag } ]\n");
+        File.WriteAllText(Path.Combine(dir, "archetypes", "archetype.yaml"), yaml);
         try
         {
-            var ex = Assert.Throws<ConfigException>(() => ConfigLoader.Load(dir));
-            Assert.Contains("no-such-tag", ex.Message);
+            return Assert.Single(ConfigLoader.Load(dir).Archetypes);
         }
         finally
         {

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { refreshAnalysisIfStale, setDeckFilter, setScope } from '../actions';
 import ColorPips from '../components/ColorPips';
 import DeckSummaryCard from '../components/DeckSummaryCard';
+import FormatSelect from '../components/FormatSelect';
 import { Alert, Paper, Progress } from '../components/Ui';
 import { archetypesOf, deckColors, groupDecks, isDeckFiltered, matchesDeckFilter, noDeckFilter, type DeckColor } from '../decks';
 import { useT } from '../i18n';
@@ -76,6 +77,7 @@ function DeckFilterBar({ ranked }: { ranked: readonly RankedUnitDto[] }) {
           />
         ))}
       </div>
+      <FormatSelect className="select auto compact" label={t('decks.filter.format')} />
       <select
         className="select auto compact"
         value={filter.archetype ?? ''}

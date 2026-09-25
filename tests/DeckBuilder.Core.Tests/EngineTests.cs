@@ -105,6 +105,20 @@ public class EngineTests
         Assert.Contains("aristocrats-BR", ids);
         Assert.DoesNotContain("aristocrats-WBR", ids);
         Assert.Contains("gates-WUG", ids);
+        Assert.DoesNotContain("ramp-UB", ids);
+    }
+
+    [Fact]
+    public void PlansGenericStrategiesInEveryColorAndPair()
+    {
+        var (_, _, engine) = Setup();
+        var midrange = engine.Units.Where(u => u.Archetype.Id == "midrange").ToList();
+        Assert.Equal(5 + 10, midrange.Count);
+        Assert.Contains(midrange, u => u.Id == "midrange-B");
+        Assert.Contains(midrange, u => u.Id == "midrange-UB");
+        Assert.Contains(midrange, u => u.Id == "midrange-RG");
+        // Every color of such a unit is core: no splash, so no double-pip penalty.
+        Assert.All(midrange, u => Assert.Equal(Color.None, u.SecondaryColors));
     }
 
     [Fact]

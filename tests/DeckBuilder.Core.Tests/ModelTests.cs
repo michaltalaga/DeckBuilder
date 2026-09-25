@@ -87,6 +87,22 @@ public class NameKeyTests
     }
 }
 
+public class FormatsTests
+{
+    [Fact]
+    public void ArenaFormatsParseAndKeepTheirOwnLegalityBits()
+    {
+        Assert.True(Formats.TryParse("Historic", out var historic));
+        Assert.Equal(Format.Historic, historic);
+        Assert.False(Formats.TryParse("explorer", out _)); // retired: Scryfall no longer lists it
+        Assert.True(Formats.TryParse("timeless", out _));
+        // Two bits per format: legal and restricted, none shared.
+        var bits = Formats.All.SelectMany(f => new[] { Formats.LegalBit(f), Formats.RestrictedBit(f) }).ToArray();
+        Assert.Equal(bits.Length, bits.Distinct().Count());
+        Assert.Equal(Formats.All.Length, Formats.Keys.Length);
+    }
+}
+
 public class ColorsTests
 {
     [Fact]

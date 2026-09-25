@@ -65,12 +65,32 @@ public static class ArenaCollectionReader
             // Arena quitting while it was read shows up as unreadable memory.
             if (result.Status == ArenaReadStatus.Unreadable && HasExited(process)) return ArenaReadResult.Failed(ArenaReadStatus.NotRunning);
             if (result.Status != ArenaReadStatus.Ok || Path.GetDirectoryName(process.MainModule?.FileName) is not { } installFolder) return result;
-            return result with { Names = ArenaCardNames.Read(installFolder, result.Cards.Keys) };
+            return Describe(result, ArenaCardDatabase.Read(installFolder, result.Cards.Keys));
         }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException)
         {
             return HasExited(process) ? ArenaReadResult.Failed(ArenaReadStatus.NotRunning) : ArenaReadResult.Failed(ArenaReadStatus.Unreadable, e.Message);
         }
+    }
+
+    /// <summary>
+    /// Names the cards from Arena's card database and drops the Alchemy rebalances of cards also owned in their
+    /// original version: Arena grants the "A-" version to everyone who owns the card, so those are the same copies.
+    /// </summary>
+    internal static ArenaReadResult Describe(ArenaReadResult result, IReadOnlyDictionary<int, ArenaCard> database)
+    {
+        var originals = result.Cards.Keys
+            .Select(id => database.GetValueOrDefault(id))
+            .Where(card => card is { Rebalanced: false, Name.Length: > 0 })
+            .Select(card => card!.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        var cards = result.Cards
+            .Where(c => database.GetValueOrDefault(c.Key) is not { Rebalanced: true } card || !originals.Contains(card.Name))
+            .ToDictionary();
+        var names = cards.Keys
+            .Where(id => database.GetValueOrDefault(id) is { Name.Length: > 0 })
+            .ToDictionary(id => id, id => database[id].Name);
+        return result with { Cards = cards, Names = names };
     }
 
     private static bool HasExited(Process process)

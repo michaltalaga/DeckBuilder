@@ -112,7 +112,8 @@ dotnet run --project src/DeckBuilder.Cli -- suggest src/DeckBuilder.Web/public/s
 dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts/data
 ```
 
-`suggest` accepts `--format modern|pioneer|standard|legacy|vintage|pauper` and `--lang pl`.
+`suggest` accepts `--format standard|historic|timeless|pioneer|modern|legacy|vintage|pauper` and
+`--lang pl`; Historic and Timeless are MTG Arena's formats. The web app picks the format on the Decks page.
 
 ## API
 
@@ -145,6 +146,9 @@ guard for cookie sessions.
 - `config/oracle-tag-map.yaml` — which Scryfall Tagger slugs feed which tags.
 - `config/archetypes/*.yaml` — engines (gates), payoffs, fuel, support and avoid selectors with
   weights, deck quotas, the target mana curve and land range, optional land preferences and gates.
+  Colors are a core color plus allowed secondaries (Tempo: blue with any one other color), or
+  `core: any` for the generic strategies (Midrange, Control, Aggro, Tokens, +1/+1 Counters, Spells),
+  which are built in every color and every pair.
 - `config/settings.yaml` — engine constants (feasibility weights, land count formula, coherence).
 
 Config is validated at build time; unknown tags or roles fail the build.

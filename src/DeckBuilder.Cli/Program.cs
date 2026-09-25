@@ -74,7 +74,7 @@ cardCommand.SetAction(async (parseResult, ct) =>
 
 // suggest <csv>
 var csvArgument = new Argument<string>("csv") { Description = "Collection export (Archidekt, Moxfield, ManaBox, simple CSV, text list or the app's MTG Arena JSON)" };
-var formatOption = new Option<string?>("--format") { Description = "Legality filter: standard, pioneer, modern, legacy, vintage, pauper" };
+var formatOption = new Option<string?>("--format") { Description = "Legality filter: standard, historic, timeless, pioneer, modern, legacy, vintage, pauper" };
 var providerOption = new Option<string>("--provider") { Description = "auto, archidekt, moxfield, manabox, simple, text, arena", DefaultValueFactory = _ => "auto" };
 var reportOutOption = new Option<string?>("--out") { Description = "Folder for Markdown reports and export files" };
 var topOption = new Option<int>("--top") { Description = "How many decks to build", DefaultValueFactory = _ => 12 };

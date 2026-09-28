@@ -568,6 +568,13 @@ a.btn {
   font-family: inherit;
 }
 
+/* A deck as text: one card a line, so the counts line up. */
+.textarea.deck-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
 .textarea:focus,
 .select:focus {
   outline: 2px solid var(--primary);
@@ -1759,4 +1766,454 @@ fieldset.field > legend {
   .toast {
     bottom: 24px;
   }
+}
+
+/* Deck page tabs */
+.tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  flex: none;
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.tab[aria-selected='true'] {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+/* How to play */
+.card-ref {
+  display: inline;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.guide-list {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
+.guide-list li {
+  margin: 4px 0;
+}
+
+.guide-turns {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 12px;
+  margin: 4px 0 0;
+}
+
+.guide-turns dt {
+  font-weight: 600;
+}
+
+.guide-turns dd {
+  margin: 0;
+}
+
+/* Improve */
+.rarity-common {
+  --rarity: #6b7280;
+}
+
+.rarity-uncommon {
+  --rarity: #7c93ad;
+}
+
+.rarity-rare {
+  --rarity: #c9971c;
+}
+
+.rarity-mythic {
+  --rarity: #e8590c;
+}
+
+.rarity-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--rarity);
+}
+
+.card-row > .rarity-dot {
+  margin: 0 6px;
+}
+
+.wildcards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px 16px;
+}
+
+.wildcard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wildcard-name {
+  flex: 1;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--rarity, var(--success));
+  border-radius: 6px;
+  color: var(--rarity, var(--success));
+  font-weight: 600;
+}
+
+.badge-owned {
+  --rarity: var(--success);
+}
+
+.gain {
+  color: var(--success);
+  font-weight: 700;
+}
+
+/* Suggestions as swaps: what goes out, what comes in, and the button making that one change. */
+.swap {
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.swap:last-child {
+  border-bottom: 0;
+}
+
+.swap-change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.swap-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.swap-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.swap-card .card-thumb {
+  width: 32px;
+  height: 45px;
+}
+
+.swap-name {
+  min-width: 0;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.swap-copies {
+  font-weight: 600;
+}
+
+.swap-arrow {
+  color: var(--muted);
+}
+
+.swap-meta {
+  display: block;
+  margin-top: 6px;
+  white-space: normal;
+}
+
+.swap-gone {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 0.6;
+}
+
+/* Phones: the button goes under the change it makes. */
+@media (max-width: 560px) {
+  .swap-change {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+
+  .swap-go {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+}
+
+.addition-why,
+.addition-flag {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+.addition-why {
+  color: var(--primary);
+}
+
+.addition-flag {
+  color: var(--warning);
+}
+
+.review {
+  border-color: var(--primary);
+}
+
+/* Decks page: the user's changed decks */
+.saved-deck {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+}
+
+.saved-deck-name {
+  font-weight: 600;
+}
+
+.saved-deck .muted.small {
+  margin-left: auto;
+}
+
+/* A deck built card by card */
+.title-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.title-input {
+  flex: 1;
+  max-width: 420px;
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+
+.add-card-hits {
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+/* Search results: rows or card images, a page at a time */
+.results {
+  margin-top: 8px;
+}
+
+.results-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px 6px;
+  border-top: 1px solid var(--border);
+}
+
+.results-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 2px 2px;
+}
+
+.hit-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  box-shadow: var(--shadow);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 190px;
+}
+
+.hit-tile-art {
+  display: block;
+  width: 100%;
+  aspect-ratio: 488 / 680;
+  object-fit: cover;
+  cursor: zoom-in;
+}
+
+.hit-tile .qty-badge {
+  bottom: auto;
+  top: 6px;
+}
+
+.hit-tile-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 34px;
+  padding: 4px;
+  border: 0;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.hit-tile-add:active {
+  transform: scale(0.98);
+}
+
+.build-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.build-row:last-child {
+  border-bottom: 0;
+}
+
+.pin {
+  color: var(--muted);
+}
+
+.pin.on {
+  color: var(--primary);
+}
+
+.pin.on svg {
+  fill: currentColor;
+}
+
+/* Hover preview of a card (see CardPreview.tsx) */
+.card-preview {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  z-index: 1000;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.card-preview:not(:popover-open) {
+  display: none;
+}
+
+.card-preview img {
+  display: block;
+  width: 250px;
+  height: auto;
+  aspect-ratio: 488 / 680;
+  border-radius: 12px;
+  background: var(--surface-2);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+
+/* A card named in text: hovering or clicking it shows the card. */
+.card-mention {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+}
+
+/* Card art previews on click, wherever it is shown. */
+.card-thumb {
+  cursor: zoom-in;
+}
+
+.card-pin {
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.card-pin::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.card-pin-image,
+.card-pin-name {
+  display: block;
+  width: min(340px, calc(100vw - 32px));
+  height: auto;
+  aspect-ratio: 488 / 680;
+  border-radius: 14px;
+  background: var(--surface-2);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.card-pin-name {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 16px;
+  background: var(--surface);
+  text-align: center;
+}
+
+.card-pin-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.card-pin-actions .btn {
+  color: #fff;
 }

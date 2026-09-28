@@ -1,20 +1,35 @@
 import type {
+  AiJobDto,
   AnalyzeRequest,
   AnalyzeResponse,
   ArenaCollectionResponse,
   BuildRequest,
   CardChangeResult,
-  CardHit,
   CardSearchResult,
   CollectionDetail,
   CollectionSummary,
+  CompleteDeckRequest,
+  CustomDeckDto,
+  DeckCardDto,
   DeckDto,
+  EvaluateRequest,
   FindCardsResult,
+  GuideRequest,
+  GuideResponse,
+  ImportDeckResponse,
   ImportMode,
   ImportResult,
+  ImproveRequest,
+  ImproveResponse,
   MoveCardResult,
   OwnedCard,
+  ResolveDeckRequest,
+  ResolveDeckResponse,
+  SaveCustomDeckRequest,
+  SavedDeckDto,
   StatusDto,
+  SwapsRequest,
+  SwapsResponse,
   UserInfo,
 } from './types';
 
@@ -88,6 +103,79 @@ export async function buildDeck(request: BuildRequest): Promise<DeckDto | null> 
     if (e instanceof ApiError && e.status === 404) return null;
     throw e;
   }
+}
+
+/** The deck of an explicit card list (a changed or saved deck), with owned copies from the source. */
+export function evaluateDeck(request: EvaluateRequest): Promise<DeckDto> {
+  return send<DeckDto>('POST', '/api/decks/evaluate', request);
+}
+
+/** The list with cards added: the engine picks the cuts. */
+export function resolveDeck(request: ResolveDeckRequest): Promise<ResolveDeckResponse> {
+  return send<ResolveDeckResponse>('POST', '/api/decks/resolve', request);
+}
+
+/** The suggestions sized again for the deck as it is now: what each one replaces if it is the next change made. */
+export function sizeSwaps(request: SwapsRequest): Promise<SwapsResponse> {
+  return send<SwapsResponse>('POST', '/api/decks/swaps', request);
+}
+
+/** The guide to playing a deck list: cached, being written (poll the job) or why it cannot be written. */
+export function deckGuide(request: GuideRequest): Promise<GuideResponse> {
+  return send<GuideResponse>('POST', '/api/decks/guide', request);
+}
+
+/** Suggested additions within a wildcard budget, and Claude's review of them. */
+export function improveDeck(request: ImproveRequest): Promise<ImproveResponse> {
+  return send<ImproveResponse>('POST', '/api/decks/improve', request);
+}
+
+/** A Claude job; null once the server forgot it (restarted). */
+export async function aiJob(id: string): Promise<AiJobDto | null> {
+  try {
+    return await getJson<AiJobDto>(`/api/ai/jobs/${encodeURIComponent(id)}`);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+export function listSavedDecks(lang: string): Promise<SavedDeckDto[]> {
+  return getJson<SavedDeckDto[]>(`/api/saved-decks?lang=${encodeURIComponent(lang)}`);
+}
+
+export function saveDeck(unitId: string, format: string | null, cards: DeckCardDto[], lang: string): Promise<SavedDeckDto> {
+  return send<SavedDeckDto>('PUT', `/api/saved-decks/${encodeURIComponent(unitId)}?lang=${encodeURIComponent(lang)}`, { format, cards });
+}
+
+/** The chosen cards of a deck built card by card, completed with a mana base; the deck's id is its unit (custom-WB). */
+export function completeDeck(request: CompleteDeckRequest): Promise<DeckDto> {
+  return send<DeckDto>('POST', '/api/decks/complete', request);
+}
+
+export function listCustomDecks(): Promise<CustomDeckDto[]> {
+  return getJson<CustomDeckDto[]>('/api/custom-decks');
+}
+
+export function createCustomDeck(request: SaveCustomDeckRequest): Promise<CustomDeckDto> {
+  return send<CustomDeckDto>('POST', '/api/custom-decks', request);
+}
+
+/** Keeps a pasted deck list (MTG Arena, Moxfield, Archidekt) as a deck of one's own; throws ApiError 422 'empty' or 'no-cards'. */
+export function importCustomDeck(text: string, name: string, into: string | null = null): Promise<ImportDeckResponse> {
+  return send<ImportDeckResponse>('POST', '/api/custom-decks/import', { text, name, into });
+}
+
+export function updateCustomDeck(id: string, request: SaveCustomDeckRequest): Promise<CustomDeckDto> {
+  return send<CustomDeckDto>('PUT', `/api/custom-decks/${encodeURIComponent(id)}`, request);
+}
+
+export function deleteCustomDeck(id: string): Promise<void> {
+  return send<void>('DELETE', `/api/custom-decks/${encodeURIComponent(id)}`);
+}
+
+export function deleteSavedDeck(unitId: string): Promise<void> {
+  return send<void>('DELETE', `/api/saved-decks/${encodeURIComponent(unitId)}`);
 }
 
 /** The collection of MTG Arena running on this machine; throws ApiError 422 with a code ('arena-not-running', …) when it cannot be read. */
@@ -169,11 +257,13 @@ export async function findCards(query: string): Promise<OwnedCard[]> {
 }
 
 /** Cards of the index by name: starting with the query first, then by word, then containing it. */
-export async function searchCards(query: string, limit = 8): Promise<CardHit[]> {
+/** One page of cards of the whole index, or only the signed-in user's own cards (with the copies they have). */
+export async function searchCards(query: string, options: { limit?: number; offset?: number; owned?: boolean; format?: string | null } = {}): Promise<CardSearchResult> {
+  const { limit = 20, offset = 0, owned = false, format = null } = options;
+  const parts = `q=${encodeURIComponent(query)}&limit=${limit}${offset > 0 ? `&offset=${offset}` : ''}${owned ? '&owned=true' : ''}${format ? `&format=${encodeURIComponent(format)}` : ''}`;
   try {
-    const result = await getJson<CardSearchResult>(`/api/cards/search?q=${encodeURIComponent(query)}&limit=${limit}`);
-    return result.cards;
+    return await getJson<CardSearchResult>(`/api/cards/search?${parts}`);
   } catch {
-    return [];
+    return { cards: [], total: 0 };
   }
 }

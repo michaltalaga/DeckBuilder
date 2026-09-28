@@ -21,6 +21,8 @@ public sealed class BuildOptions
     /// <summary>Optional local bulk files (tests, offline builds): type → path.</summary>
     public Dictionary<string, string>? LocalBulkFiles { get; init; }
     public string? ScryfallUpdatedAt { get; init; }
+    /// <summary>Theme thresholds instead of config/themes.yaml (tests with small card pools).</summary>
+    public ThemeSettings? Themes { get; init; }
 }
 
 public sealed class BuildReport
@@ -159,7 +161,7 @@ public sealed class IndexBuilder
         _log.WriteLine($"ratings: {report.RatedCards} of {cardsList.Count} cards rated ({ratings.Count} in {RatingsFile.FileName})");
 
         var taggerIndex = tagsPath.Length > 0 && File.Exists(tagsPath) ? await TaggerIndex.LoadAsync(tagsPath, ct) : null;
-        var themes = ThemeBuilder.Build(cardsList, config, taggerIndex);
+        var themes = ThemeBuilder.Build(cardsList, config, taggerIndex, _options.Themes);
         report.Themes = themes.Archetypes.Count;
         foreach (var kind in themes.Archetypes.GroupBy(a => a.Theme!.Kind).OrderBy(g => g.Key, StringComparer.Ordinal))
             _log.WriteLine($"themes: {kind.Count()} {kind.Key} ({string.Join(", ", kind.Take(12).Select(a => a.Name.En))}{(kind.Count() > 12 ? ", ..." : "")})");

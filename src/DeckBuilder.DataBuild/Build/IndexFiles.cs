@@ -43,6 +43,16 @@ public static class IndexFiles
         var path = Path.Combine(dataDir, manifest.ArenaIds.Path);
         return File.Exists(path) ? ArenaIdMap.Parse(await File.ReadAllBytesAsync(path, ct)) : ArenaIdMap.Empty;
     }
+
+    /// <summary>Rules text of the cards; empty for indexes built before texts.json.gz existed.</summary>
+    public static async Task<CardTexts> LoadTextsAsync(string dataDir, IndexManifest manifest, CancellationToken ct = default)
+    {
+        if (manifest.Texts.Path.Length == 0) return CardTexts.Empty;
+        var path = Path.Combine(dataDir, manifest.Texts.Path);
+        if (!File.Exists(path)) return CardTexts.Empty;
+        await using var stream = File.OpenRead(path);
+        return CardTexts.ReadGzip(stream);
+    }
 }
 
 /// <summary>Printing lookup over the shard files of a data folder, loaded lazily per set.</summary>

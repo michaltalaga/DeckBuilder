@@ -46,6 +46,8 @@ public sealed class ProcessedCard
     public List<TagHit> Tags { get; } = new();
     /// <summary>Constructed strength 0-10 from config/card-ratings.jsonl; -1 when not rated.</summary>
     public int Rating { get; set; } = -1;
+    /// <summary>Lowest rarity among the MTG Arena printings (the wildcard crafting it takes), -1 when the card is not on Arena.</summary>
+    public int ArenaRarity { get; set; } = -1;
     /// <summary>Fit 0-10 by archetype id; null when not rated.</summary>
     public IReadOnlyDictionary<string, int>? Fit { get; set; }
 
@@ -107,6 +109,7 @@ public sealed class CardProcessor
     private readonly Dictionary<string, Aggregate> _byOracle = new(StringComparer.Ordinal);
     private readonly List<PrintingRecord> _printings = new();
     private readonly List<ArenaPrinting> _arena = new();
+    private readonly Dictionary<string, Rarity> _arenaRarity = new(StringComparer.Ordinal);
 
     public Dictionary<string, int> Skipped { get; } = new(StringComparer.Ordinal);
 
@@ -127,6 +130,13 @@ public sealed class CardProcessor
             return;
         }
         if (card.ArenaId is { } arenaId) _arena.Add(new ArenaPrinting(arenaId, oracleId, card.Name));
+        if (card.ArenaId is not null || card.Games?.Contains("arena") == true)
+        {
+            // Crafting takes a wildcard of the lowest rarity the card was printed at on Arena; special and bonus sheets count as mythic.
+            var rarity = ParseRarity(card.Rarity);
+            if (rarity > Rarity.Mythic) rarity = Rarity.Mythic;
+            if (!_arenaRarity.TryGetValue(oracleId, out var known) || rarity < known) _arenaRarity[oracleId] = rarity;
+        }
         if (ExcludedLayouts.Contains(card.Layout))
         {
             Skip("layout:" + card.Layout);
@@ -190,7 +200,9 @@ public sealed class CardProcessor
                 Skip("digital-only");
                 continue;
             }
-            result.Add(Derive(oracleId, agg.Canonical));
+            var processed = Derive(oracleId, agg.Canonical);
+            if (_arenaRarity.TryGetValue(oracleId, out var arenaRarity)) processed.ArenaRarity = (int)arenaRarity;
+            result.Add(processed);
         }
         result.Sort((a, b) =>
         {
@@ -300,6 +312,7 @@ public sealed class CardProcessor
     }
 
     private static readonly Regex AddColoredSymbol = new(@"\{([WUBRG])\}", RegexOptions.CultureInvariant);
+    private static readonly Regex ManaInCost = new(@"\{(?:\d+|[WUBRGCX](?:/[WUBRGP])?)\}", RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Colors a land's mana abilities give a 60-card deck. Scryfall lists every color that could come out, which overstates
@@ -313,6 +326,23 @@ public sealed class CardProcessor
         var lines = oracleTexts.SelectMany(t => t.Split('\n')).ToArray();
         var text = string.Join('\n', lines);
         if (text.Contains("commander's color identity", StringComparison.Ordinal)) return Color.None;
+
+        // Colors only a paid ability makes ("{1}, {T}: Add one mana of any color") are a filter, not a source.
+        var freeColors = Color.None;
+        var paidColors = Color.None;
+        foreach (var line in lines)
+        {
+            var add = line.IndexOf("Add ", StringComparison.Ordinal);
+            if (add < 0) continue;
+            var colon = line.LastIndexOf(':', add);
+            var ability = line[add..];
+            var made = ability.Contains("any color", StringComparison.Ordinal) ? all : Color.None;
+            foreach (Match m in AddColoredSymbol.Matches(ability)) made |= Colors.Parse(m.Groups[1].Value);
+            if (colon > 0 && ManaInCost.IsMatch(line[..colon])) paidColors |= made;
+            else freeColors |= made;
+        }
+        listed &= ~(paidColors & ~freeColors);
+        if ((listed & all) == Color.None) return listed;
 
         if (text.Contains("spend this mana only", StringComparison.OrdinalIgnoreCase))
         {

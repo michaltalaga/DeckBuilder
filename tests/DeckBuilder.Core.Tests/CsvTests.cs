@@ -105,6 +105,25 @@ public class ProviderTests
     }
 
     [Fact]
+    public void ReadsADeckListSectionBySection()
+    {
+        const string arena = "About\nName Dimir Zombies\n\nDeck\n4 Opt (FDN) 512\n1 Kiora, the Rising Tide (FDN) 45\n4 A-Brazen Borrower (ELD) 39\n7 Island (FDN) 275\n\nSideboard\n2 Essence Scatter (FDN) 153\n";
+        var deck = TextListParser.ReadDeck(arena);
+
+        Assert.Equal("Dimir Zombies", deck.Name);
+        Assert.Equal(("Opt", 4, "fdn", "512"), (deck.Deck[0].Name, deck.Deck[0].Quantity, deck.Deck[0].SetCode, deck.Deck[0].CollectorNumber));
+        // A comma in a name is part of it; "A-" marks MTG Arena's own rebalanced card, which is the paper card here.
+        Assert.Equal(["Opt", "Kiora, the Rising Tide", "Brazen Borrower", "Island"], deck.Deck.Select(r => r.Name));
+        Assert.Equal([("Essence Scatter", 2)], deck.Sideboard.Select(r => (r.Name, r.Quantity)));
+
+        // As a collection the same paste owns every card, sideboard included, and the "About" block is not a card.
+        var parsed = ProviderDetector.Parse(arena);
+        Assert.Equal("text", parsed.ProviderId);
+        Assert.Equal(5, parsed.Rows.Count);
+        Assert.DoesNotContain(parsed.Rows, r => r.Name.StartsWith("Name", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ReportsUnknownFormats()
     {
         var parsed = ProviderDetector.Parse("foo,bar\n1,2\n");

@@ -49,6 +49,50 @@ public class CollectionCard
     public string? PrintingId { get; set; }
 }
 
+/// <summary>A guide or review Claude wrote, stored by the hash of everything it was written from, and shared by every user.</summary>
+public class AiAnswer
+{
+    public string Key { get; set; } = "";
+    /// <summary>"guide" or "review".</summary>
+    public string Kind { get; set; } = "";
+    /// <summary>The user it was written for (the daily limit counts these); null when written without sign-in.</summary>
+    public Guid? UserId { get; set; }
+    public string Json { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>A deck the user changed and kept: its full list (JSON of name and copies), one per theme unit.</summary>
+public class SavedDeck
+{
+    public int Id { get; set; }
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public string UnitId { get; set; } = "";
+    public string? Format { get; set; }
+    public string CardsJson { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// A deck the user builds card by card, from nothing: its name, the colors picked on top of the cards' own, the chosen cards
+/// (JSON of name and copies; the engine adds the mana base) and the pinned cards suggestions never cut (JSON list of names).
+/// </summary>
+public class CustomDeck
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public string Name { get; set; } = "";
+    public string Colors { get; set; } = "";
+    /// <summary>The format the deck is built for ("standard", "modern", …); empty for no legality limit.</summary>
+    public string Format { get; set; } = "";
+    public string CardsJson { get; set; } = "[]";
+    public string PinnedJson { get; set; } = "[]";
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
 public static class CollectionKinds
 {
     public const string Deck = "deck";

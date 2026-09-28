@@ -48,6 +48,14 @@ public sealed class DeckEngine
 
     public Deck Build(FeasibilityResult feasibility, Format? format, bool explain = true) => _assembler.Build(feasibility, format, explain);
 
+    /// <summary>The deck of an explicit card list for the unit (an improved or saved deck), with owned copies from the collection.</summary>
+    public Deck Evaluate(AnalysisUnit unit, IReadOnlyList<(Card Card, int Copies)> list, Collection collection, Format? format)
+        => _assembler.Evaluate(Score(unit, collection, format), list, collection, format);
+
+    /// <summary>A deck the player builds card by card (a <see cref="CustomDecks"/> unit): the chosen cards plus the mana base the engine adds.</summary>
+    public Deck Complete(AnalysisUnit unit, IReadOnlyList<(Card Card, int Copies)> cards, Collection collection, Format? format, bool addLands = true)
+        => _assembler.Complete(Score(unit, collection, format), cards, collection, format, addLands);
+
     /// <summary>
     /// Scores the units within reach of the collection, builds a deck for every one that passes its gate and ranks them by synergy.
     /// Two-color decks that barely use one color, and decks that mostly repeat a stronger deck of another archetype, are dropped.

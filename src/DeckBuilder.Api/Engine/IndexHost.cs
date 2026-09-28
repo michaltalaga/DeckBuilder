@@ -5,6 +5,12 @@ using DeckBuilder.DataBuild.Build;
 
 namespace DeckBuilder.Api.Engine;
 
+/// <summary>A page of search hits and how many cards matched the query in all.</summary>
+public sealed record CardSearchPage(IReadOnlyList<Card> Cards, int Total)
+{
+    public static readonly CardSearchPage Empty = new([], 0);
+}
+
 /// <summary>Loads the card index once at startup and keeps it in memory for matching, card search and the deck engine.</summary>
 public sealed class IndexHost : IHostedService
 {
@@ -33,30 +39,77 @@ public sealed class IndexHost : IHostedService
 
     public bool IsReady => Index is not null && Document is not null && Lookup is not null && Manifest is not null;
 
+    private Task<CardTexts>? _texts;
+
+    /// <summary>The cards' rules text, read on first use (only the Claude features need it); empty for indexes built without it.</summary>
+    public Task<CardTexts> TextsAsync()
+    {
+        if (DataDir is null || Manifest is null) return Task.FromResult(CardTexts.Empty);
+        return _texts ??= IndexFiles.LoadTextsAsync(DataDir, Manifest);
+    }
+
     /// <summary>
-    /// Cards by name for a search box, letters and digits only and case-insensitive: the exact name first, then names that
-    /// start with the query or have a word starting with it ("bolt" finds Lightning Bolt), then names containing it;
-    /// the most played cards (EDHREC rank) first within each group.
+    /// Cards for a search box: every word of the query must appear somewhere in the card's name, type line or rules text, in any
+    /// order and anywhere inside a word ("cat lifel" finds Cats with lifelink); letters and digits only, case-insensitive.
+    /// The exact name first, then names holding every word (those starting with the query, or with a word starting with it, first),
+    /// then cards found through their type line or text; the most played cards (EDHREC rank) first within each group.
     /// </summary>
-    public IReadOnlyList<Card> SearchCards(string query, int limit)
+    /// <param name="limit">Cards to return, starting at <paramref name="offset"/>; the total says how many matched.</param>
+    /// <param name="keep">When given, only cards it accepts are searched (the cards the user owns, say).</param>
+    public async Task<CardSearchPage> SearchCardsAsync(string query, int limit, int offset = 0, Func<Card, bool>? keep = null)
     {
         var key = NameKey.Normalize(query);
-        if (key.Length == 0 || limit <= 0) return [];
+        if (key.Length == 0 || limit <= 0) return CardSearchPage.Empty;
+        var words = key.Split(' ', StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
+        var texts = await SearchTextsAsync();
         var wordStart = " " + key;
         var exact = new List<Card>();
         var starts = new List<Card>();
-        var inside = new List<Card>();
-        // One pass over some 30k short keys: about a millisecond.
+        var named = new List<Card>();
+        var described = new List<Card>();
+        // One pass over some 30k names and texts: a few milliseconds.
         for (var i = 0; i < _searchKeys.Length; i++)
         {
-            var candidate = _searchKeys[i];
-            if (candidate == key) exact.Add(_searchCards[i]);
-            else if (candidate.StartsWith(key, StringComparison.Ordinal) || candidate.Contains(wordStart, StringComparison.Ordinal)) starts.Add(_searchCards[i]);
-            else if (candidate.Contains(key, StringComparison.Ordinal)) inside.Add(_searchCards[i]);
+            if (keep is not null && !keep(_searchCards[i])) continue;
+            var name = _searchKeys[i];
+            if (name == key)
+            {
+                exact.Add(_searchCards[i]);
+                continue;
+            }
+            var inName = true;
+            var found = true;
+            foreach (var word in words)
+            {
+                if (name.Contains(word, StringComparison.Ordinal)) continue;
+                inName = false;
+                if (texts.Length > i && texts[i].Contains(word, StringComparison.Ordinal)) continue;
+                found = false;
+                break;
+            }
+            if (!found) continue;
+            if (!inName) described.Add(_searchCards[i]);
+            else if (name.StartsWith(key, StringComparison.Ordinal) || name.Contains(wordStart, StringComparison.Ordinal)) starts.Add(_searchCards[i]);
+            else named.Add(_searchCards[i]);
         }
-        return exact.Concat(ByPopularity(starts)).Concat(ByPopularity(inside)).Take(limit).ToList();
+        var ordered = exact.Concat(ByPopularity(starts)).Concat(ByPopularity(named)).Concat(ByPopularity(described));
+        return new CardSearchPage(ordered.Skip(Math.Max(0, offset)).Take(limit).ToList(), exact.Count + starts.Count + named.Count + described.Count);
 
         static IEnumerable<Card> ByPopularity(List<Card> cards) => cards.OrderBy(c => c.PopularityKey).ThenBy(c => c.Name, StringComparer.Ordinal);
+    }
+
+    private Task<string[]>? _searchTexts;
+
+    /// <summary>Type line and rules text of each searchable card, normalized like names; built on the first search.</summary>
+    private Task<string[]> SearchTextsAsync() => _searchTexts ??= BuildSearchTextsAsync();
+
+    private async Task<string[]> BuildSearchTextsAsync()
+    {
+        var texts = await TextsAsync();
+        var cards = _searchCards;
+        var keys = new string[cards.Length];
+        for (var i = 0; i < cards.Length; i++) keys[i] = NameKey.Normalize(cards[i].TypeLine + " " + texts.Get(cards[i].Id));
+        return keys;
     }
 
     /// <summary>The card with exactly this canonical name, or null (unknown name, or no index loaded).</summary>

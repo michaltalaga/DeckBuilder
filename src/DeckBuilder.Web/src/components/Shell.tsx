@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { signIn, signOut } from '../actions';
 import { useT } from '../i18n';
 import { useAppState } from '../store';
+import CardPreview from './CardPreview';
 import { Icon } from './Icons';
 import StartupGate from './StartupGate';
 import Toast from './Toast';
@@ -101,6 +102,7 @@ export default function Shell() {
         <NavButtons />
       </nav>
       <Toast />
+      <CardPreview />
     </>
   );
 }

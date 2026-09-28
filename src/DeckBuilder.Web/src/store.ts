@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { noDeckFilter, type DeckFilter } from './decks';
 import { readTheme, type Theme } from './theme';
-import type { AnalyzeResponse, CollectionSummary, DeckDto, StatusDto, UserInfo } from './types';
+import type { AnalyzeResponse, CollectionSummary, CustomDeckDto, DeckDto, SavedDeckDto, StatusDto, UserInfo } from './types';
 
 export type Lang = 'en' | 'pl';
 
@@ -43,6 +43,14 @@ export interface AppState {
   importErrorDetail: string | null;
   /** Decks built on demand, beyond the eager set of the analysis. */
   decks: Record<string, DeckDto>;
+  /** Decks the signed-in user changed and kept, by unit id; null when anonymous or not loaded yet. */
+  saved: Record<string, SavedDeckDto> | null;
+  /** Saved decks as the server evaluated them against the current source, by unit id. */
+  savedDecks: Record<string, DeckDto>;
+  /** Decks the signed-in user builds card by card, by id; null when anonymous or not loaded yet. */
+  custom: Record<string, CustomDeckDto> | null;
+  /** Those decks completed with a mana base against the current source, by id. */
+  customDecks: Record<string, DeckDto>;
   /** What the Decks page shows; kept for the session, so it is still set after opening a deck. */
   deckFilter: DeckFilter;
   toast: Toast | null;
@@ -67,6 +75,10 @@ const initial: AppState = {
   importError: null,
   importErrorDetail: null,
   decks: {},
+  saved: null,
+  savedDecks: {},
+  custom: null,
+  customDecks: {},
   deckFilter: noDeckFilter,
   toast: null,
 };

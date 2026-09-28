@@ -2,6 +2,7 @@ import { Route, Routes } from 'react-router';
 import Shell from './components/Shell';
 import CollectionDetailPage from './pages/CollectionDetailPage';
 import CollectionsPage from './pages/CollectionsPage';
+import CustomDeckPage from './pages/CustomDeckPage';
 import DeckDetailPage from './pages/DeckDetailPage';
 import DecksPage from './pages/DecksPage';
 import NotFoundPage from './pages/NotFoundPage';
@@ -15,6 +16,7 @@ export default function App() {
         <Route path="collections/:id" element={<CollectionDetailPage />} />
         <Route path="decks" element={<DecksPage />} />
         <Route path="decks/:id" element={<DeckDetailPage />} />
+        <Route path="my-decks/:id" element={<CustomDeckPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

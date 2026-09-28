@@ -21,6 +21,7 @@ import CollectionCardSheet from '../components/CollectionCardSheet';
 import CollectionFormSheet from '../components/CollectionFormSheet';
 import { Icon, kindIcon } from '../components/Icons';
 import ImportSheet from '../components/ImportSheet';
+import { cardPreview } from '../components/CardPreview';
 import ManaCost from '../components/ManaCost';
 import Menu, { type MenuItem } from '../components/Menu';
 import QuantityStepper from '../components/QuantityStepper';
@@ -356,7 +357,7 @@ export default function CollectionDetailPage() {
                   )}
                   {section.shown.map((card) => (
                     <div key={card.id} className="card-row coll-card">
-                      <button type="button" className="card-open" onClick={() => setOpenCardId(card.id)}>
+                      <button type="button" className="card-open" onClick={() => setOpenCardId(card.id)} {...cardPreview(card.name, card.imageLarge, card.imageBack)}>
                         {card.image ? <img className="card-thumb" src={card.image} alt="" loading="lazy" decoding="async" crossOrigin="anonymous" /> : <span className="card-thumb placeholder" />}
                         <span className="card-main">
                           <span className="card-name">
@@ -381,7 +382,14 @@ export default function CollectionDetailPage() {
                 )}
                 <div className="card-grid">
                   {section.shown.map((card) => (
-                    <button key={card.id} type="button" className="grid-tile" onClick={() => setOpenCardId(card.id)} title={card.name}>
+                    <button
+                      key={card.id}
+                      type="button"
+                      className="grid-tile"
+                      onClick={() => setOpenCardId(card.id)}
+                      title={card.name}
+                      {...cardPreview(card.name, card.imageLarge, card.imageBack)}
+                    >
                       {card.image ? (
                         <img
                           src={card.image}

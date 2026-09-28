@@ -10,8 +10,8 @@ namespace DeckBuilder.Core.Index;
 public static class IndexBinary
 {
     private static readonly byte[] Magic = "DBIX"u8.ToArray();
-    /// <summary>2 added the rating columns; version 1 files still load, without ratings.</summary>
-    private const int FormatVersion = 2;
+    /// <summary>2 added the rating columns, 3 the Arena rarity column; older files still load without them.</summary>
+    private const int FormatVersion = 3;
 
     public static byte[] Write(IndexDocument doc)
     {
@@ -49,6 +49,7 @@ public static class IndexBinary
             WriteInts(w, doc.Rating);
             WriteStrings(w, doc.FitKeys);
             WriteInts(w, doc.Fit);
+            WriteInts(w, doc.ArenaRarity);
         }
         return stream.ToArray();
     }
@@ -97,6 +98,7 @@ public static class IndexBinary
             doc.FitKeys = ReadStrings(r);
             doc.Fit = ReadInts(r);
         }
+        if (format >= 3) doc.ArenaRarity = ReadInts(r);
         return doc;
     }
 

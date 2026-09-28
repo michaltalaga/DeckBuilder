@@ -67,6 +67,9 @@ public sealed class Card
     public required Color Produced { get; init; }
     public required int LegalityMask { get; init; }
     public required Rarity Rarity { get; init; }
+    /// <summary>The lowest rarity of the card's MTG Arena printings (what crafting it costs in wildcards); null when it is not on Arena or the index predates this.</summary>
+    public Rarity? ArenaRarity { get; init; }
+    public bool OnArena => ArenaRarity is not null;
     /// <summary>-1 when not a creature, -2 for "*".</summary>
     public required int Power { get; init; }
     public required int Toughness { get; init; }

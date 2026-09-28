@@ -1,3 +1,4 @@
+using DeckBuilder.Api.Ai;
 using DeckBuilder.Api.Auth;
 using DeckBuilder.Api.Data;
 using DeckBuilder.Api.Engine;
@@ -23,6 +24,10 @@ builder.Services.AddScoped<CollectionsService>();
 // Card index in memory for lookups (the engine runs in the browser over the user's own cards).
 builder.Services.AddSingleton<IndexHost>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<IndexHost>());
+// Claude (the Claude Code CLI on this machine) writes deck guides and reviews improvements, as jobs.
+builder.Services.Configure<ClaudeOptions>(builder.Configuration.GetSection(ClaudeOptions.Section));
+builder.Services.AddSingleton<IClaude, ClaudeCliClient>();
+builder.Services.AddSingleton<AiJobs>();
 // The MTG Arena client on this machine, read on request.
 builder.Services.AddSingleton<IArenaCollectionSource, ArenaCollectionSource>();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.TypeInfoResolverChain.Insert(0, ContractsJsonContext.Default));
@@ -120,6 +125,7 @@ app.UseAuthorization();
 app.MapAuthEndpoints();
 app.MapCardEndpoints();
 app.MapAnalyzeEndpoints();
+app.MapDeckToolsEndpoints();
 app.MapCollectionEndpoints();
 app.MapArenaEndpoints();
 // Unknown API paths are 404s; every other unknown path is a client-side route of the web app.

@@ -261,4 +261,83 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         var none = await client.GetFromJsonAsync("/api/cards/search?q=zzzz", ContractsJsonContext.Default.CardSearchResult);
         Assert.Empty(none!.Cards);
     }
+
+    [Fact]
+    public async Task CardSearchCanKeepToAFormatAndPagesTheRest()
+    {
+        using var client = _factory.CreateClient();
+        var modern = await client.GetFromJsonAsync("/api/cards/search?q=lightning%20bolt&format=modern", ContractsJsonContext.Default.CardSearchResult);
+        Assert.Contains(modern!.Cards, c => c.Name == "Lightning Bolt");
+
+        // The fixture's Lightning Bolt is not Standard-legal.
+        var standard = await client.GetFromJsonAsync("/api/cards/search?q=lightning%20bolt&format=standard", ContractsJsonContext.Default.CardSearchResult);
+        Assert.DoesNotContain(standard!.Cards, c => c.Name == "Lightning Bolt");
+        var plains = await client.GetFromJsonAsync("/api/cards/search?q=plains&format=standard", ContractsJsonContext.Default.CardSearchResult);
+        Assert.Contains(plains!.Cards, c => c.Name == "Plains");
+
+        // A page at a time, and the total says how many there are in all.
+        var first = await client.GetFromJsonAsync("/api/cards/search?q=a&limit=2", ContractsJsonContext.Default.CardSearchResult);
+        Assert.Equal(2, first!.Cards.Count);
+        Assert.True(first.Total > 2, $"matches: {first.Total}");
+        var second = await client.GetFromJsonAsync("/api/cards/search?q=a&limit=2&offset=2", ContractsJsonContext.Default.CardSearchResult);
+        Assert.Equal(first.Total, second!.Total);
+        Assert.Empty(second.Cards.Select(c => c.Name).Intersect(first.Cards.Select(c => c.Name)));
+    }
+
+    [Fact]
+    public async Task CardSearchCanKeepToTheCardsTheUserOwns()
+    {
+        using var client = await SignedInAsync();
+        var binder = await CreateAsync(client, "Owned search");
+        await ImportAsync(client, binder.Id, "3 Lightning Bolt\n");
+        var wishlist = await CreateAsync(client, "Owned search wishlist", "wishlist");
+        await ImportAsync(client, wishlist.Id, "2 Wrath of God\n");
+
+        var mine = await client.GetFromJsonAsync("/api/cards/search?q=light&owned=true", ContractsJsonContext.Default.CardSearchResult);
+        var bolt = Assert.Single(mine!.Cards, c => c.Name == "Lightning Bolt");
+        Assert.True(bolt.Owned >= 3, $"copies owned: {bolt.Owned}");
+
+        // A wishlist holds cards the user wants, not cards they have.
+        var wished = await client.GetFromJsonAsync("/api/cards/search?q=wrath&owned=true", ContractsJsonContext.Default.CardSearchResult);
+        Assert.DoesNotContain(wished!.Cards, c => c.Name == "Wrath of God");
+        var every = await client.GetFromJsonAsync("/api/cards/search?q=wrath", ContractsJsonContext.Default.CardSearchResult);
+        Assert.Contains(every!.Cards, c => c.Name == "Wrath of God");
+        Assert.All(every.Cards, c => Assert.Null(c.Owned));
+
+        using var anonymous = _factory.CreateClient();
+        using var refused = await anonymous.GetAsync("/api/cards/search?q=light&owned=true");
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+    }
+
+    [Fact]
+    public async Task CardImagesByNameRedirectToTheCdn()
+    {
+        using var client = _factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var bolt = await client.GetAsync("/api/cards/image?name=lightning%20bolt");
+        Assert.Equal(HttpStatusCode.Redirect, bolt.StatusCode);
+        Assert.StartsWith("https://cards.scryfall.io/normal/front/", bolt.Headers.Location!.ToString());
+        using var unknown = await client.GetAsync("/api/cards/image?name=No%20Such%20Card");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task CardSearchNeedsEveryWordInTheNameTypeLineOrText()
+    {
+        using var client = _factory.CreateClient();
+        async Task<List<string>> Search(string q) => (await client.GetFromJsonAsync($"/api/cards/search?q={Uri.EscapeDataString(q)}&limit=20", ContractsJsonContext.Default.CardSearchResult))!.Cards.Select(c => c.Name).ToList();
+
+        // Words of the rules text, in any order, anywhere inside a word.
+        Assert.Equal(["Viscera Seer"], await Search("scry sacrif"));
+        // The type line counts: both Vampires, and not the other cards.
+        var vampires = await Search("vampire");
+        Assert.Contains("Viscera Seer", vampires);
+        Assert.Contains("Blood Artist", vampires);
+        Assert.DoesNotContain("Lightning Bolt", vampires);
+        // One word from the name, one from the text: still a match; every word must match somewhere.
+        Assert.Equal(["Blood Artist"], await Search("blood gain"));
+        Assert.Empty(await Search("blood scry"));
+        // Name matches come before text matches.
+        var lightning = await Search("lightning");
+        Assert.Equal("Lightning Bolt", lightning[0]);
+    }
 }

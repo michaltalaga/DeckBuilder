@@ -40,6 +40,9 @@ public sealed class CardIndex
     /// <summary>True when at least one card carries a rating from config/card-ratings.jsonl.</summary>
     public bool HasRatings { get; private init; }
 
+    /// <summary>Whether the index knows which cards are on MTG Arena (<see cref="Card.ArenaRarity"/>).</summary>
+    public bool HasArena { get; private init; }
+
     /// <summary>The theme archetypes, numbered as <see cref="ThemeLink.Theme"/>.</summary>
     public IReadOnlyList<ArchetypeDefinition> Themes { get; private init; } = [];
 
@@ -83,6 +86,7 @@ public sealed class CardIndex
         if (doc.Schema != IndexDocument.CurrentSchema) throw new InvalidDataException($"Unsupported index schema {doc.Schema}.");
         var n = doc.Count;
         var rated = doc.Rating.Length == n;
+        var arena = doc.ArenaRarity.Length == n;
         var stride = doc.FitKeys.Length;
         // Cards keep the fit columns as stored; each archetype learns its column (a theme, or an archetype added since, has none).
         foreach (var a in meta.Archetypes) a.FitColumn = Array.IndexOf(doc.FitKeys, a.Id);
@@ -128,6 +132,7 @@ public sealed class CardIndex
                 Produced = (Color)doc.Produced[i],
                 LegalityMask = doc.Legal[i],
                 Rarity = (Rarity)doc.Rarity[i],
+                ArenaRarity = arena && doc.ArenaRarity[i] >= 0 ? (Rarity)doc.ArenaRarity[i] : null,
                 Power = doc.Power[i],
                 Toughness = doc.Toughness[i],
                 EdhrecRank = doc.Rank[i],
@@ -149,7 +154,7 @@ public sealed class CardIndex
         }
 
         var themes = meta.Archetypes.Where(a => a.Theme is not null).ToArray();
-        var index = new CardIndex(meta, cards, Freeze(byName), Freeze(byFace)) { HasRatings = cards.Any(c => c.IsRated), Themes = themes };
+        var index = new CardIndex(meta, cards, Freeze(byName), Freeze(byFace)) { HasRatings = cards.Any(c => c.IsRated), HasArena = arena, Themes = themes };
         RoleDeriver.Apply(index);
         LinkThemes(index, themes);
         return index;

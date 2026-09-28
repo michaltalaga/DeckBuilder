@@ -34,6 +34,8 @@ public sealed class IndexDocument
     public string[] FaceType { get; set; } = [];
     public int[] TagOff { get; set; } = [];
     public int[] TagVal { get; set; } = [];
+    /// <summary>Lowest rarity among the card's MTG Arena printings, -1 when it is not on Arena; empty in indexes built before it existed.</summary>
+    public int[] ArenaRarity { get; set; } = [];
     /// <summary>Card rating 0-10, -1 when unrated; empty in an index built without ratings.</summary>
     public int[] Rating { get; set; } = [];
     /// <summary>Archetype ids of the fit columns.</summary>
@@ -83,6 +85,8 @@ public sealed class IndexDocument
         var tagVal = new List<int>();
         var stride = FitKeys.Length;
         var rated = Rating.Length == Count;
+        var arena = ArenaRarity.Length == Count;
+        if (arena) doc.ArenaRarity = new int[n];
         if (rated)
         {
             doc.Rating = new int[n];
@@ -118,6 +122,7 @@ public sealed class IndexDocument
             }
             doc.TagOff[k] = tagVal.Count;
             for (var t = TagOff[i]; t < TagOff[i + 1]; t++) tagVal.Add(TagVal[t]);
+            if (arena) doc.ArenaRarity[k] = ArenaRarity[i];
             if (rated)
             {
                 doc.Rating[k] = Rating[i];

@@ -69,6 +69,14 @@ public enum WarningKind
     PaddedWithBasics = 2,
     FewSources = 3,
     NoCandidates = 4,
+    /// <summary>A card of a saved list that the format does not allow (any more); Label names it.</summary>
+    NotLegal = 5,
+    /// <summary>A card outside the deck's colors; Label names it.</summary>
+    OffColor = 6,
+    /// <summary>More copies of a card than the rules allow; Label names it, Value is the copies, Target the limit.</summary>
+    TooManyCopies = 7,
+    /// <summary>The list does not have 60 cards; Value is its size.</summary>
+    WrongSize = 8,
 }
 
 public sealed record DeckWarning(WarningKind Kind, string Label, int Value, int Target);

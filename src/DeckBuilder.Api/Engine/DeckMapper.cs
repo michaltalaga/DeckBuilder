@@ -124,8 +124,18 @@ public static class DeckMapper
             card.Tags.Select(h => new TagDto(index.GetTag(h.TagId)?.Name.Get(lang) ?? h.TagId.ToString(CultureInfo.InvariantCulture), Texts.TagProvenance(h, index, lang))).ToList(),
             CardImages.Url(card, e.Owned),
             CardImages.Url(card, e.Owned, "normal"),
-            card.HasBackFace ? CardImages.Url(card, e.Owned, "normal", back: true) : null);
+            card.HasBackFace ? CardImages.Url(card, e.Owned, "normal", back: true) : null,
+            RarityKey(card.ArenaRarity ?? card.Rarity));
     }
+
+    /// <summary>"common", "uncommon", "rare" or "mythic" (special printings count as mythic).</summary>
+    public static string RarityKey(Rarity rarity) => rarity switch
+    {
+        Rarity.Common => "common",
+        Rarity.Uncommon => "uncommon",
+        Rarity.Rare => "rare",
+        _ => "mythic",
+    };
 
     private static double Round3(double value) => Math.Round(value, 3);
 }

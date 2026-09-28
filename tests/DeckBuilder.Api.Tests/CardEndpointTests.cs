@@ -7,16 +7,25 @@ using DeckBuilder.DataBuild.Build;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DeckBuilder.Api.Tests;
 
 /// <summary>Builds a small index from the DataBuild fixtures once and serves it through the API.</summary>
-public sealed class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+public class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "deckbuilder-api-index-" + Guid.NewGuid().ToString("N"));
 
     public string IndexDir => Path.Combine(_root, "index");
+
+    /// <summary>Theme thresholds of the fixture index; null keeps config/themes.yaml (a dozen cards then make no theme).</summary>
+    protected virtual DeckBuilder.DataBuild.Config.ThemeSettings? Themes => null;
+
+    /// <summary>Services a derived fixture replaces (a fake Claude).</summary>
+    protected virtual void ConfigureTestServices(IServiceCollection services)
+    {
+    }
 
     public async Task InitializeAsync()
     {
@@ -32,6 +41,7 @@ public sealed class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLi
                 ["oracle_tags"] = Path.Combine(fixtures, "mini-oracle-tags.jsonl"),
             },
             ScryfallUpdatedAt = "2026-09-15T00:00:00Z",
+            Themes = Themes,
         }, TextWriter.Null).RunAsync(CancellationToken.None);
     }
 
@@ -65,6 +75,7 @@ public sealed class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLi
             services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
             services.PostConfigure<AuthenticationOptions>(options => options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName);
         });
+        builder.ConfigureTestServices(ConfigureTestServices);
     }
 
     private static string FindConfig() => FindUp("config", "tags.yaml");

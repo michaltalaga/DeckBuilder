@@ -53,7 +53,10 @@ public sealed record WarningDto(string Kind, string Text);
 
 public sealed record TagDto(string Name, string Provenance);
 
-/// <summary>One card of a deck with the reasons it was picked. Image URLs point at Scryfall's CDN.</summary>
+/// <summary>
+/// One card of a deck with the reasons it was picked. Image URLs point at Scryfall's CDN. <paramref name="Rarity"/> is the wildcard
+/// crafting a copy takes on MTG Arena ("common" … "mythic").
+/// </summary>
 public sealed record EntryDto(
     string Name,
     int Copies,
@@ -66,7 +69,8 @@ public sealed record EntryDto(
     IReadOnlyList<TagDto> Tags,
     string? Image,
     string? ImageLarge,
-    string? ImageBack);
+    string? ImageBack,
+    string Rarity = "");
 
 public sealed record BasicDto(string Color, string Name, int Count);
 

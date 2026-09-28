@@ -50,9 +50,13 @@ export default function CardDialog({ entry, onClose }: { entry: EntryDto | null;
           <p className="muted small">
             ×{entry.copies} ({entry.owned} {t('card.owned')})
           </p>
-          <h3 className="subtitle mt-3">
-            {t('card.role')}: {t('role.' + entry.role)}
-          </h3>
+          {entry.role ? (
+            <h3 className="subtitle mt-3">
+              {t('card.role')}: {t('role.' + entry.role)}
+            </h3>
+          ) : (
+            <div className="mt-3" />
+          )}
           <p>{entry.reason}</p>
           {entry.picks.length > 0 && (
             <>

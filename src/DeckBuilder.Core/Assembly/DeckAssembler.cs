@@ -1,6 +1,7 @@
 using DeckBuilder.Core.Archetypes;
 using DeckBuilder.Core.Feasibility;
 using DeckBuilder.Core.Index;
+using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Core.Assembly;
@@ -67,6 +68,166 @@ public sealed class DeckAssembler
         deck.Coherence = CoherenceScorer.Score(deck, _settings.Coherence);
         LinkDeck(deck);
         return deck;
+    }
+
+    /// <summary>
+    /// The deck of an explicit card list (an improved or saved deck) for the unit of <paramref name="feasibility"/>: entries in list order,
+    /// owned copies from <paramref name="collection"/> (cards not owned have no <see cref="DeckEntry.Owned"/>), curve, mana sources, quotas,
+    /// links and synergy as for a built deck. Rule problems (size, copies, colors, legality) become warnings, never exceptions:
+    /// a saved list may break a rule after a rotation or a ban.
+    /// </summary>
+    public Deck Evaluate(FeasibilityResult feasibility, IReadOnlyList<(Card Card, int Copies)> list, Collection collection, Format? format)
+    {
+        var unit = feasibility.Unit;
+        var archetype = unit.Archetype;
+        var pooled = new Dictionary<int, Candidate>();
+        foreach (var c in feasibility.Pool.Spells) pooled[c.Card.Id] = c;
+        foreach (var c in feasibility.Pool.Lands) pooled[c.Card.Id] = c;
+        var owned = new Dictionary<int, OwnedCard>(collection.Cards.Count);
+        foreach (var o in collection.Cards) owned[o.Card.Id] = o;
+
+        var copies = new Dictionary<int, int>();
+        var order = new List<Card>();
+        foreach (var (card, n) in list)
+        {
+            if (n <= 0) continue;
+            if (!copies.TryAdd(card.Id, n)) copies[card.Id] += n;
+            else order.Add(card);
+        }
+
+        var spells = new List<DeckEntry>();
+        var lands = new List<DeckEntry>();
+        var basics = new Dictionary<Color, int>();
+        var candidates = new Dictionary<DeckEntry, Candidate>();
+        var warnings = new List<DeckWarning>();
+        foreach (var card in order)
+        {
+            var n = copies[card.Id];
+            var basicColor = BasicColor(card);
+            if (basicColor != Color.None)
+            {
+                basics[basicColor] = basics.GetValueOrDefault(basicColor) + n;
+                continue;
+            }
+            var ownedCard = owned.GetValueOrDefault(card.Id);
+            var candidate = pooled.GetValueOrDefault(card.Id) ?? CandidatePool.Describe(unit, ownedCard ?? new OwnedCard(card), 4);
+            var kind = candidate.Fit > 0 || card.ThemeLinks.Length > 0 ? PickKind.Primary : PickKind.Filler;
+            var entry = new DeckEntry
+            {
+                Card = card,
+                Owned = ownedCard,
+                Role = card.IsLand ? DeckRole.Land : RoleOf(candidate, kind),
+                Fit = candidate.Fit,
+                Hits = candidate.Hits,
+                Copies = n,
+            };
+            candidates[entry] = candidate;
+            (card.IsLand ? lands : spells).Add(entry);
+
+            var limit = format is { } rf && card.IsRestricted(rf) ? 1 : 4;
+            if (n > limit && !card.IsBasicLand) warnings.Add(new DeckWarning(WarningKind.TooManyCopies, card.Name, n, limit));
+            if (!Colors.IsSubsetOf(card.Identity, unit.Colors)) warnings.Add(new DeckWarning(WarningKind.OffColor, card.Name, 0, 0));
+            if (format is { } f && !card.IsLegal(f)) warnings.Add(new DeckWarning(WarningKind.NotLegal, card.Name, 0, 0));
+        }
+
+        var xMv = _settings.Assembly.XSpellMv;
+        var spellCopies = spells.Sum(e => e.Copies);
+        var curve = new int[Buckets];
+        var mvSum = 0.0;
+        foreach (var e in spells)
+        {
+            curve[BucketOf(e.Card, xMv)] += e.Copies;
+            mvSum += e.Copies * (e.Card.Cost.HasX ? Math.Max(e.Card.EffectiveMv, xMv) : e.Card.EffectiveMv);
+        }
+
+        var quotaStatus = new List<(Quota, int)>();
+        foreach (var quota in archetype.Quotas)
+        {
+            var have = spells.Where(e => MatchesCandidate(quota.Match, candidates[e])).Sum(e => e.Copies);
+            quotaStatus.Add((quota, have));
+            if (have < quota.Min) warnings.Add(new DeckWarning(WarningKind.UnmetQuota, quota.Key, have, quota.Min));
+        }
+
+        var sources = new int[5];
+        for (var i = 0; i < 5; i++)
+        {
+            var color = Colors.Wubrg[i];
+            sources[i] = basics.GetValueOrDefault(color) + lands.Where(e => (e.Card.Produced & color) != 0).Sum(e => e.Copies);
+        }
+
+        var landCount = lands.Sum(e => e.Copies) + basics.Values.Sum();
+        var total = spellCopies + landCount;
+        if (total != DeckSize) warnings.Add(new DeckWarning(WarningKind.WrongSize, "", total, DeckSize));
+
+        var deck = new Deck
+        {
+            Unit = unit,
+            Feasibility = feasibility,
+            Spells = spells,
+            NonbasicLands = lands,
+            Basics = basics,
+            BasicCards = _index.Basics,
+            LandCount = landCount,
+            PaddedBasics = 0,
+            AverageMv = spellCopies == 0 ? 0 : Math.Round(mvSum / spellCopies, 2),
+            Curve = curve,
+            CurveTarget = ScaleCurve(archetype.Curve, spellCopies),
+            Sources = sources,
+            QuotaStatus = quotaStatus,
+            Warnings = warnings,
+        };
+        deck.Coherence = CoherenceScorer.Score(deck, _settings.Coherence);
+        LinkDeck(deck);
+        return deck;
+    }
+
+    /// <summary>
+    /// A deck the player builds card by card: the spells (and nonbasic lands) chosen so far, with the rest of the mana base added
+    /// the way built decks get theirs (owned lands of the deck's colors, then basics by colored pips), as many lands as the curve
+    /// wants but never past 60 cards. Fewer spells than slots leave the deck short of 60 (a warning says how short).
+    /// </summary>
+    /// <param name="addLands">False keeps the deck to the cards chosen: the player asks for a mana base when they want one.</param>
+    public Deck Complete(FeasibilityResult feasibility, IReadOnlyList<(Card Card, int Copies)> cards, Collection collection, Format? format, bool addLands = true)
+    {
+        var unit = feasibility.Unit;
+        var range = unit.Archetype.Lands;
+        var spells = cards.Where(x => !x.Card.IsLand && x.Copies > 0).ToList();
+        // Lands the player chose, basics included: they are part of the deck, and the mana base only fills what is left.
+        var chosenLands = cards.Where(x => x.Card.IsLand && x.Copies > 0).ToList();
+        var spellCopies = spells.Sum(x => x.Copies);
+        var xMv = _settings.Assembly.XSpellMv;
+        var averageMv = spellCopies == 0 ? 0 : spells.Sum(x => x.Copies * (x.Card.Cost.HasX ? Math.Max(x.Card.EffectiveMv, xMv) : x.Card.EffectiveMv)) / (double)spellCopies;
+        // Lands fill the deck to 60 once the spells leave room for no more than the most lands it plays (never fewer than the least);
+        // before that, as many as the curve wants.
+        var landCount = DeckSize - spellCopies <= range.Max
+            ? Math.Max(range.Min, DeckSize - spellCopies)
+            : Math.Clamp((int)Math.Round(_settings.Assembly.LandIntercept + _settings.Assembly.LandSlope * averageMv, MidpointRounding.AwayFromZero), range.Min, range.Max);
+
+        var list = new List<(Card Card, int Copies)>(spells);
+        list.AddRange(chosenLands);
+        var open = addLands ? landCount - chosenLands.Sum(x => x.Copies) : 0;
+        if (open > 0 && unit.Colors != Color.None)
+        {
+            var chosenIds = chosenLands.Select(x => x.Card.Id).ToHashSet();
+            var pool = CandidatePool.Build(unit, new Collection(collection.Cards.Where(o => !chosenIds.Contains(o.Card.Id)).ToList(), new MatchReport()), format);
+            var entries = spells.Select(x => new DeckEntry { Card = x.Card, Owned = null, Role = DeckRole.Support, Fit = 0, Hits = [], Copies = x.Copies }).ToList();
+            var manaBase = ManaBaseBuilder.Build(unit, pool, entries, open, _settings.Assembly, _index);
+            list.AddRange(manaBase.Nonbasics.Select(e => (e.Card, e.Copies)));
+            foreach (var color in Colors.Wubrg)
+                if (manaBase.Basics.GetValueOrDefault(color) is > 0 and var n && _index.Basics.TryGetValue(color, out var basic)) list.Add((basic, n));
+            // One entry per card: a basic the player chose and one the mana base added are the same card.
+            list = list.GroupBy(x => x.Card.Id).Select(g => (g.First().Card, g.Sum(x => x.Copies))).ToList();
+        }
+        return Evaluate(feasibility, list, collection, format);
+    }
+
+    /// <summary>The color of a basic land the index keeps for that color (Plains → W); None for any other card.</summary>
+    private Color BasicColor(Card card)
+    {
+        if (!card.IsBasicLand) return Color.None;
+        foreach (var (color, basic) in _index.Basics)
+            if (basic.Id == card.Id) return color;
+        return Color.None;
     }
 
     /// <summary>

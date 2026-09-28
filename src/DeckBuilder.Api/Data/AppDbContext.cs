@@ -18,6 +18,12 @@ public class AppDbContext : DbContext
 
     public DbSet<CollectionCard> CollectionCards => Set<CollectionCard>();
 
+    public DbSet<AiAnswer> AiAnswers => Set<AiAnswer>();
+
+    public DbSet<SavedDeck> SavedDecks => Set<SavedDeck>();
+
+    public DbSet<CustomDeck> CustomDecks => Set<CustomDeck>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         // SQLite keeps no time zone. Every DateTime is written as UTC, so read it back as UTC: the API then always sends "…Z".
@@ -42,6 +48,37 @@ public class AppDbContext : DbContext
             card.Property(k => k.Name).HasMaxLength(200).IsRequired();
             card.Property(k => k.PrintingId).HasMaxLength(36);
             card.HasIndex(k => new { k.CollectionId, k.Name }).IsUnique();
+        });
+
+        modelBuilder.Entity<AiAnswer>(answer =>
+        {
+            answer.HasKey(a => a.Key);
+            answer.Property(a => a.Key).HasMaxLength(64);
+            answer.Property(a => a.Kind).HasMaxLength(20).IsRequired();
+            answer.Property(a => a.Json).IsRequired();
+            answer.HasIndex(a => new { a.UserId, a.CreatedAt });
+        });
+
+        modelBuilder.Entity<SavedDeck>(deck =>
+        {
+            deck.HasKey(d => d.Id);
+            deck.Property(d => d.UnitId).HasMaxLength(100).IsRequired();
+            deck.Property(d => d.Format).HasMaxLength(20);
+            deck.Property(d => d.CardsJson).IsRequired();
+            deck.HasIndex(d => new { d.UserId, d.UnitId }).IsUnique();
+            deck.HasOne(d => d.User).WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CustomDeck>(deck =>
+        {
+            deck.HasKey(d => d.Id);
+            deck.Property(d => d.Name).HasMaxLength(100).IsRequired();
+            deck.Property(d => d.Colors).HasMaxLength(5).IsRequired();
+            deck.Property(d => d.Format).HasMaxLength(20).IsRequired();
+            deck.Property(d => d.CardsJson).IsRequired();
+            deck.Property(d => d.PinnedJson).IsRequired();
+            deck.HasIndex(d => d.UserId);
+            deck.HasOne(d => d.User).WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<User>(user =>

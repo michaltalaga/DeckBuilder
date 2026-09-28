@@ -203,7 +203,66 @@ suggestCommand.SetAction(async (parseResult, ct) =>
     return 0;
 });
 
-var root = new RootCommand("DeckBuilder: what can you build from the cards you own?") { dataCommand, cardCommand, suggestCommand };
+// improve <csv> --deck <unit id>
+var improveCsvArgument = new Argument<string>("csv") { Description = "Collection export, as for suggest" };
+var deckOption = new Option<string>("--deck") { Description = "Deck (unit) id, e.g. typal-cat-WG", Required = true };
+var budgetOption = new Option<string>("--budget") { Description = "Wildcards to spend: common,uncommon,rare,mythic", DefaultValueFactory = _ => "0,0,0,0" };
+var changesOption = new Option<int>("--changes") { Description = "Most card copies to change", DefaultValueFactory = _ => 8 };
+var improveCommand = new Command("improve", "Suggest additions to a deck, owned cards and crafted ones") { improveCsvArgument, deckOption, budgetOption, changesOption, dataOption, formatOption, providerOption };
+improveCommand.SetAction(async (parseResult, ct) =>
+{
+    var dataDir = parseResult.GetValue(dataOption)!;
+    Format? format = Formats.TryParse(parseResult.GetValue(formatOption), out var f) ? f : null;
+    var budget = parseResult.GetValue(budgetOption)!.Split(',').Select(x => int.TryParse(x, out var n) ? n : 0).Concat([0, 0, 0, 0]).Take(4).ToArray();
+
+    var index = await IndexFiles.LoadAsync(dataDir, ct);
+    var manifest = await IndexFiles.ReadManifestAsync(dataDir, ct);
+    var parsed = ProviderDetector.Parse(await File.ReadAllTextAsync(parseResult.GetValue(improveCsvArgument)!, ct), parseResult.GetValue(providerOption));
+    var lookup = new FilePrintingLookup(dataDir, manifest);
+    lookup.Preload(parsed.Rows.Where(r => r.SetCode is not null).Select(r => r.SetCode!));
+    var collection = new CollectionMatcher(index, lookup, await IndexFiles.LoadArenaIdsAsync(dataDir, manifest, ct)).Match(parsed.Rows);
+
+    var engine = new DeckEngine(index);
+    var unit = engine.Units.FirstOrDefault(u => u.Id == parseResult.GetValue(deckOption));
+    if (unit is null)
+    {
+        Console.Error.WriteLine($"unknown deck '{parseResult.GetValue(deckOption)}'");
+        return 2;
+    }
+    var feasibility = engine.Score(unit, collection, format);
+    if (!feasibility.PassesGate)
+    {
+        Console.Error.WriteLine($"{unit.Id} cannot be built from this collection");
+        return 2;
+    }
+    var deck = engine.Build(feasibility, format);
+    var texts = await IndexFiles.LoadTextsAsync(dataDir, manifest, ct);
+    var options = new DeckBuilder.Core.Improve.ImproveOptions
+    {
+        Budget = new DeckBuilder.Core.Improve.WildcardBudget(budget[0], budget[1], budget[2], budget[3]),
+        MaxChanges = parseResult.GetValue(changesOption),
+        Text = texts.Count > 0 ? card => texts.Get(card.Id) : null,
+    };
+    var improver = new DeckBuilder.Core.Improve.DeckImprover(index, index.Meta.Settings);
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var improvement = improver.Suggest(deck, collection, format, options);
+    Console.WriteLine($"{unit.Id}: synergy {deck.Synergy:0.0} ({deck.LinksPerCard:0.0} links per card); {improvement.Menu.Count} additions in {watch.ElapsedMilliseconds} ms");
+    foreach (var a in improvement.Menu)
+    {
+        var cost = a.Craft == 0 ? "owned" : $"craft {a.Craft} {a.CraftRarity.ToString().ToLowerInvariant()}";
+        var effect = a.Kind == DeckBuilder.Core.Improve.SwapKind.Mana
+            ? $"+{a.SourceGain} sources{(a.Tapped ? ", tapped" : "")}"
+            : $"synergy {a.SynergyGain:+0.0;-0.0} · {a.Links} links · {Texts.Links(a.LinkThemes, index, Language.En)}";
+        Console.WriteLine($"{(improvement.Plan.Any(p => p.Id == a.Id) ? "*" : " ")} {a.Id,-3} +{a.Copies} {a.Card.Name} · {cost} · {effect} · cuts {string.Join(", ", a.Cuts.Select(c => $"{c.Copies} {c.Card.Name}"))}");
+    }
+    var planned = improvement.Plan.Select(a => (a.Card, a.Copies)).ToList();
+    var resolution = improver.Resolve(deck, collection, format, planned, []);
+    var after = engine.Evaluate(unit, resolution.List, collection, format);
+    Console.WriteLine($"plan: {string.Join(", ", improvement.Plan.Select(a => $"+{a.Copies} {a.Card.Name}"))} -> synergy {after.Synergy:0.0} ({after.LinksPerCard:0.0} links per card), {after.TotalCards} cards; cuts {string.Join(", ", resolution.Cuts.Select(c => $"{c.Copies} {c.Card.Name}"))}");
+    return 0;
+});
+
+var root = new RootCommand("DeckBuilder: what can you build from the cards you own?") { dataCommand, cardCommand, suggestCommand, improveCommand };
 return await root.Parse(args).InvokeAsync();
 
 static Language ParseLang(string? value) => string.Equals(value, "pl", StringComparison.OrdinalIgnoreCase) ? Language.Pl : Language.En;

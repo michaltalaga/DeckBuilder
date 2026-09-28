@@ -34,6 +34,16 @@ public class ProducedColorsTests
     }
 
     [Fact]
+    public void ColorsOnlyAPaidAbilityMakesAreNoSource()
+    {
+        Assert.Equal(Color.None, Produced("WUBRG", "When this land enters, surveil 1.\n{T}: Add {C}.\n{1}, {T}: Add one mana of any color."));
+        // A pain land's colors cost life, not mana: they count.
+        Assert.Equal(Colors.Parse("RW"), Produced("RW", "{T}: Add {C}.\n{T}: Add {R} or {W}. This land deals 1 damage to you."));
+        // City of Brass makes every color for free.
+        Assert.Equal(Colors.Parse("WUBRG"), Produced("WUBRG", "Whenever this land becomes tapped, it deals 1 damage to you.\n{T}: Add one mana of any color."));
+    }
+
+    [Fact]
     public void LeavesOrdinaryLandsAndSpellsAlone()
     {
         Assert.Equal(Colors.Parse("WB"), Produced("WB", "{T}: Add {W} or {B}."));

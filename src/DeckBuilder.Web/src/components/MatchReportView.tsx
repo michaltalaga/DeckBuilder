@@ -1,5 +1,6 @@
 import { useT } from '../i18n';
 import type { ParsedInfo, ReportDto } from '../types';
+import { CardName } from './CardPreview';
 import { Chip } from './Ui';
 
 export default function MatchReportView({ report, parsed }: { report: ReportDto; parsed: ParsedInfo }) {
@@ -45,7 +46,10 @@ export default function MatchReportView({ report, parsed }: { report: ReportDto;
                 <span className="muted">
                   {t('collection.line')} {f.line}:
                 </span>{' '}
-                {f.rawName} → <b>{f.cardName}</b>
+                {f.rawName} →{' '}
+                <b>
+                  <CardName name={f.cardName} />
+                </b>
               </li>
             ))}
           </ul>
@@ -72,7 +76,11 @@ export default function MatchReportView({ report, parsed }: { report: ReportDto;
                 {u.suggestion && (
                   <span className="muted">
                     {' '}
-                    ({t('collection.suggestion')} <b>{u.suggestion}</b>?)
+                    ({t('collection.suggestion')}{' '}
+                    <b>
+                      <CardName name={u.suggestion} />
+                    </b>
+                    ?)
                   </span>
                 )}
               </li>

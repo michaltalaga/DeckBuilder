@@ -1,13 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { refreshAnalysisIfStale, setDeckFilter, setScope } from '../actions';
+import { createCustomDeck, refreshAnalysisIfStale, setDeckFilter, setScope, toast } from '../actions';
 import ColorPips from '../components/ColorPips';
+import DeckImportSheet from '../components/DeckImportSheet';
 import DeckSummaryCard from '../components/DeckSummaryCard';
 import FormatSelect from '../components/FormatSelect';
 import { Alert, Paper, Progress } from '../components/Ui';
 import { Icon } from '../components/Icons';
 import { deckColors, groupDecks, isDeckFiltered, matchesDeckFilter, noDeckFilter, type DeckColor } from '../decks';
-import { useT } from '../i18n';
+import { formatAgo, useT } from '../i18n';
 import { hasCollection, scopeIds, useAppState } from '../store';
 
 function ScopeBar() {
@@ -52,6 +53,63 @@ function ScopeBar() {
         </span>
       )}
     </div>
+  );
+}
+
+/** The decks the user builds card by card, and the button that starts one. */
+function CustomDeckList() {
+  const s = useAppState();
+  const t = useT();
+  const navigate = useNavigate();
+  const [importing, setImporting] = useState(false);
+  if (!s.user) return null;
+  const decks = Object.values(s.custom ?? {}).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  async function start() {
+    try {
+      const id = await createCustomDeck(t('build.newname', decks.length + 1));
+      navigate(`/my-decks/${id}`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error');
+    }
+  }
+  return (
+    <>
+      <div className="row gap-2 mb-1">
+        <div className="overline grow">
+          {t('build.mine')} ({decks.length})
+        </div>
+        <button type="button" className="btn btn-outlined btn-small" onClick={() => setImporting(true)}>
+          <Icon name="paste" size={16} />
+          {t('build.import')}
+        </button>
+        <button type="button" className="btn btn-outlined btn-small" onClick={() => void start()}>
+          <Icon name="plus" size={16} />
+          {t('build.new')}
+        </button>
+      </div>
+      <DeckImportSheet
+        open={importing}
+        name={t('build.newname', decks.length + 1)}
+        onClose={() => setImporting(false)}
+        onImported={(id) => {
+          setImporting(false);
+          navigate(`/my-decks/${id}`);
+        }}
+      />
+      {decks.length === 0 && <p className="muted small mb-3">{t('build.none')}</p>}
+      {decks.map((d) => {
+        const copies = d.cards.reduce((n, c) => n + c.copies, 0);
+        return (
+          <button key={d.id} type="button" className="saved-deck" onClick={() => navigate(`/my-decks/${d.id}`)}>
+            <span className="saved-deck-name">{d.name}</span>
+            {d.colors && <ColorPips colors={d.colors} />}
+            <span className="muted small">{t('build.cards', copies)} · {formatAgo(s.lang, d.updatedAt)}</span>
+            <Icon name="chevron" size={18} className="muted" />
+          </button>
+        );
+      })}
+      <div className="mb-3" />
+    </>
   );
 }
 
@@ -110,6 +168,7 @@ export default function DecksPage() {
     return (
       <>
         <h1 className="title">{t('decks.title')}</h1>
+        <CustomDeckList />
         <ScopeBar />
         {s.analyzing ? (
           <>
@@ -137,10 +196,12 @@ export default function DecksPage() {
   const unfiltered = groupDecks(ranked);
   const { groups, misses } = filtered ? groupDecks(ranked.filter((r) => matchesDeckFilter(r, filter))) : unfiltered;
   const clearFilter = () => setDeckFilter(noDeckFilter);
+  const savedList = Object.values(s.saved ?? {}).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   return (
     <>
       <h1 className="title">{t('decks.title')}</h1>
+      <CustomDeckList />
       <ScopeBar />
       <DeckFilterBar />
       {filtered && (
@@ -152,6 +213,22 @@ export default function DecksPage() {
         </p>
       )}
       {s.analyzing && <Progress className="mb-3" />}
+      {savedList.length > 0 && (
+        <>
+          <div className="overline">
+            {t('decks.mine')} ({savedList.length})
+          </div>
+          {savedList.map((d) => (
+            <button key={d.unitId} type="button" className="saved-deck" onClick={() => navigate(`/decks/${d.unitId}`)}>
+              <span className="saved-deck-name">{ranked.find((r) => r.id === d.unitId)?.name ?? d.name}</span>
+              <ColorPips colors={d.colors} />
+              <span className="muted small">{t('decks.mine.changed', formatAgo(s.lang, d.updatedAt))}</span>
+              <Icon name="chevron" size={18} className="muted" />
+            </button>
+          ))}
+          <div className="mb-3" />
+        </>
+      )}
       {groups.length === 0 &&
         !s.analyzing &&
         (filtered && misses.length === 0 ? (

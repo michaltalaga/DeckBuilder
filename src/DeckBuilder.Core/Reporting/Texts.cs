@@ -108,10 +108,18 @@ public static class Texts
         (WarningKind.PaddedWithBasics, Language.Pl) => $"Zabrakło kart: dodano {w.Value} dodatkowych lądów podstawowych",
         (WarningKind.FewSources, Language.Pl) => $"Mało źródeł many {w.Label}: {w.Value} (zalecane {w.Target}) przy kartach z podwójnym kosztem",
         (WarningKind.NoCandidates, Language.Pl) => "Brak kart pasujących do archetypu",
+        (WarningKind.NotLegal, Language.Pl) => $"{w.Label}: niedozwolona w tym formacie",
+        (WarningKind.OffColor, Language.Pl) => $"{w.Label}: poza kolorami talii",
+        (WarningKind.TooManyCopies, Language.Pl) => $"{w.Label}: {w.Value} kopii, dozwolone {w.Target}",
+        (WarningKind.WrongSize, Language.Pl) => $"Talia ma {w.Value} kart zamiast {DeckAssembler.DeckSize}",
         (WarningKind.UnmetQuota, _) => $"Quota not met: {w.Label} {w.Value}/{w.Target}",
         (WarningKind.FillerUsed, _) => $"{w.Value} cards are fillers with no archetype synergy",
         (WarningKind.PaddedWithBasics, _) => $"Ran out of cards: {w.Value} extra basic lands added",
         (WarningKind.FewSources, _) => $"Few {w.Label} sources: {w.Value} (want {w.Target}) for double-pip cards",
+        (WarningKind.NotLegal, _) => $"{w.Label} is not legal in this format",
+        (WarningKind.OffColor, _) => $"{w.Label} is outside the deck's colors",
+        (WarningKind.TooManyCopies, _) => $"{w.Label}: {w.Value} copies, the limit is {w.Target}",
+        (WarningKind.WrongSize, _) => $"The deck has {w.Value} cards instead of {DeckAssembler.DeckSize}",
         _ => "No cards match the archetype",
     };
 
@@ -190,11 +198,13 @@ public static class Texts
     }
 
     /// <summary>How the card works with the rest of the deck, its three strongest links, e.g. "rewards 20 Cats · Lifegain: 5 payoffs".</summary>
-    public static string Links(DeckEntry e, CardIndex index, Language lang)
+    public static string Links(DeckEntry e, CardIndex index, Language lang) => Links(e.Links, index, lang);
+
+    public static string Links(IReadOnlyList<ThemeLinkCount> links, CardIndex index, Language lang)
     {
         var pl = lang == Language.Pl;
-        var parts = new List<string>(e.Links.Count);
-        foreach (var link in e.Links.OrderByDescending(l => l.Count).Take(3))
+        var parts = new List<string>(links.Count);
+        foreach (var link in links.OrderByDescending(l => l.Count).Take(3))
         {
             if (link.Theme >= index.Themes.Count) continue;
             var theme = index.Themes[link.Theme];

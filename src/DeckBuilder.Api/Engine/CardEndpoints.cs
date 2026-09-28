@@ -12,13 +12,14 @@ public static class CardEndpoints
 
     public static IEndpointRouteBuilder MapCardEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/status", (IndexHost host, ExternalProviders providers) => Results.Ok(new StatusDto(
+        app.MapGet("/api/status", (IndexHost host, ExternalProviders providers, DeckBuilder.Api.Ai.IClaude claude) => Results.Ok(new StatusDto(
             host.IsReady,
             host.Error,
             host.Manifest?.Version ?? "",
             host.Manifest?.ScryfallUpdatedAt ?? "",
             host.Index?.Cards.Length ?? 0,
-            providers.Enabled)));
+            providers.Enabled,
+            claude.Available)));
 
         // Tags, rules, archetypes and engine settings: small, cached by version.
         app.MapGet("/api/meta", (IndexHost host, HttpContext context) =>

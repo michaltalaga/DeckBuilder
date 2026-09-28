@@ -48,9 +48,11 @@ public sealed record CardChangeResult(CollectionCardDto? Card, CollectionSummary
 public sealed record MoveCardResult(CardChangeResult From, CardChangeResult To);
 
 /// <summary>A card of the index, for the add-by-name search.</summary>
-public sealed record CardHitDto(string Name, string ManaCost, string TypeLine, string? Image);
+/// <summary>Owned is the copies the user has, when the search was limited to their own cards.</summary>
+public sealed record CardHitDto(string Name, string ManaCost, string TypeLine, string? Image, int? Owned = null);
 
-public sealed record CardSearchResult(IReadOnlyList<CardHitDto> Cards);
+/// <summary>One page of search hits and how many cards matched in all.</summary>
+public sealed record CardSearchResult(IReadOnlyList<CardHitDto> Cards, int Total);
 
 /// <summary>Copies of a card in one collection.</summary>
 public sealed record CardPlaceDto(Guid CollectionId, string CollectionName, string Kind, int Quantity);

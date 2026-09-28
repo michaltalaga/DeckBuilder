@@ -3,6 +3,7 @@ using DeckBuilder.Api.Auth;
 using DeckBuilder.Api.Data;
 using DeckBuilder.Contracts;
 using DeckBuilder.Core.Csv;
+using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Api.Engine;
 
@@ -11,7 +12,8 @@ public static class CollectionEndpoints
 {
     public const int MaxNameLength = 100;
     public const int MaxCardNameLength = 200;
-    public const int MaxSearchResults = 25;
+    /// <summary>Hits per search request; the client asks for the next page with an offset.</summary>
+    public const int MaxSearchResults = 100;
 
     public static IEndpointRouteBuilder MapCollectionEndpoints(this IEndpointRouteBuilder app)
     {
@@ -90,14 +92,40 @@ public static class CollectionEndpoints
             return result is null ? Results.NotFound() : Results.Json(result, ContractsJsonContext.Default.MoveCardResult);
         });
 
-        // Cards of the index by name, for the add-by-hand search. Public: the index is public data.
-        app.MapGet("/api/cards/search", (string? q, int? limit, IndexHost host) =>
+        // Cards of the index by name, type line and rules text, for the add-by-hand searches. Public: the index is public data.
+        // owned=true searches only the signed-in user's own cards and says how many copies they have of each.
+        app.MapGet("/api/cards/search", async (string? q, int? limit, int? offset, bool? owned, string? format, ClaimsPrincipal user, CollectionsService collections, IndexHost host, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
-            var cards = host.SearchCards(q ?? "", Math.Clamp(limit ?? 10, 1, MaxSearchResults))
-                .Select(c => new CardHitDto(c.Name, c.ManaCostText, c.TypeLine, CardImages.UrlFor(c.CanonicalPrintingId)))
+            Dictionary<string, int>? mine = null;
+            if (owned == true)
+            {
+                var userId = UserId(user);
+                if (userId == Guid.Empty) return Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Sign in to search your own cards.");
+                mine = await collections.OwnedCopiesAsync(userId, ct);
+            }
+            // Only the player's own cards, only the ones a format allows, or both.
+            var legal = AnalyzeEndpoints.ParseFormat(format);
+            Func<Card, bool>? keep = null;
+            if (mine is not null && legal is { } both) keep = c => mine.ContainsKey(c.Name) && c.IsLegal(both);
+            else if (mine is not null) keep = c => mine.ContainsKey(c.Name);
+            else if (legal is { } only) keep = c => c.IsLegal(only);
+            var page = await host.SearchCardsAsync(q ?? "", Math.Clamp(limit ?? 10, 1, MaxSearchResults), Math.Max(0, offset ?? 0), keep);
+            var cards = page.Cards
+                .Select(c => new CardHitDto(c.Name, c.ManaCostText, c.TypeLine, CardImages.UrlFor(c.CanonicalPrintingId), mine?.GetValueOrDefault(c.Name)))
                 .ToList();
-            return Results.Json(new CardSearchResult(cards), ContractsJsonContext.Default.CardSearchResult);
+            return Results.Json(new CardSearchResult(cards, page.Total), ContractsJsonContext.Default.CardSearchResult);
+        });
+
+        // A card's image by name, for previews of names in text: a redirect to its canonical printing on Scryfall's CDN.
+        app.MapGet("/api/cards/image", (string? name, bool? back, IndexHost host, HttpContext context) =>
+        {
+            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
+            var card = host.FindCard(name ?? "") ?? host.Index!.FindByName(DeckBuilder.Core.Matching.NameKey.Normalize(name)).FirstOrDefault();
+            var url = card is null ? null : CardImages.UrlFor(card.CanonicalPrintingId, "normal", back == true && card.HasBackFace);
+            if (url is null) return Results.NotFound();
+            context.Response.Headers.CacheControl = "public, max-age=86400";
+            return Results.Redirect(url);
         });
 
         return app;

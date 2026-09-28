@@ -227,6 +227,21 @@ public sealed class CollectionsService
         return cards;
     }
 
+    /// <summary>
+    /// Copies of every card the user has, by canonical name. Wishlists hold cards they want rather than have, so they are left out.
+    /// </summary>
+    public async Task<Dictionary<string, int>> OwnedCopiesAsync(Guid userId, CancellationToken ct)
+    {
+        var totals = await _db.CollectionCards.AsNoTracking()
+            .Where(k => k.Collection.UserId == userId && k.Collection.Kind != CollectionKinds.Wishlist)
+            .GroupBy(k => k.Name)
+            .Select(g => new { Name = g.Key, Copies = g.Sum(k => k.Quantity) })
+            .ToListAsync(ct);
+        var owned = new Dictionary<string, int>(totals.Count, StringComparer.Ordinal);
+        foreach (var total in totals) owned[total.Name] = total.Copies;
+        return owned;
+    }
+
     /// <summary>The cards of the given collections added up by name, as rows for the engine. Collections of other users are ignored.</summary>
     public async Task<List<CollectionRow>> RowsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
     {

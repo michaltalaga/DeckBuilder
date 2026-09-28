@@ -63,7 +63,7 @@ public static class AnalyzeEndpoints
     }
 
     /// <summary>Collection text, or the added-up cards of the signed-in user's stored collections.</summary>
-    private static async Task<(ParsedCollection? Parsed, IResult? Error)> SourceAsync(
+    internal static async Task<(ParsedCollection? Parsed, IResult? Error)> SourceAsync(
         string? text, string? provider, IReadOnlyList<Guid>? collectionIds, ClaimsPrincipal user, CollectionsService collections, CancellationToken ct)
     {
         if (collectionIds is { Count: > 0 })
@@ -85,13 +85,13 @@ public static class AnalyzeEndpoints
         return (ProviderDetector.Parse(text, CleanProvider(provider)), null);
     }
 
-    private static Collection Match(IndexHost host, ParsedCollection parsed)
+    internal static Collection Match(IndexHost host, ParsedCollection parsed)
     {
         host.Lookup!.Preload(parsed.Rows.Where(r => r.SetCode is not null).Select(r => r.SetCode!));
         return new CollectionMatcher(host.Index!, host.Lookup, host.ArenaIds).Match(parsed.Rows);
     }
 
-    private static Format? ParseFormat(string? key) => Formats.TryParse(key, out var f) ? f : null;
+    internal static Format? ParseFormat(string? key) => Formats.TryParse(key, out var f) ? f : null;
 
     public static string? CleanProvider(string? provider)
         => string.IsNullOrWhiteSpace(provider) || string.Equals(provider, "auto", StringComparison.OrdinalIgnoreCase) ? null : provider.Trim();

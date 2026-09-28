@@ -7,8 +7,13 @@ DeckBuilder is a deterministic deck proposer. You give it your collection export
 it reads your collection from MTG Arena running on the same PC. It looks up exactly those cards, finds the
 themes they support (every creature type, card types such as Auras or artifacts, keywords, tokens, and
 mechanics such as lifegain or graveyard), and assembles the decks whose cards work together best, with the
-links of every card. Card strength plays no part: decks are picked and ranked by synergy. No LLM runs. Basic lands are treated as unlimited; each deck tells you how many to
+links of every card. Card strength plays no part: decks are picked and ranked by synergy. Basic lands are treated as unlimited; each deck tells you how many to
 pull from your pile.
+
+Two features on a deck page use Claude (through the Claude Code CLI on the server): **How to play** (a
+guide to the deck: game plan, key cards, synergies, mulligans, turn by turn, rules tips, weaknesses) and a
+review of **Improve** (cards to add, owned or crafted with the MTG Arena wildcards you are willing to spend).
+The deck building itself stays deterministic.
 
 ## Architecture
 
@@ -36,12 +41,41 @@ pull from your pile.
 - **The card index is built offline** by `deckbuilder data build` from Scryfall bulk data: one
   canonical printing per playable card, tags from the rules in `config/tags.yaml` merged with
   Scryfall Tagger community tags, per-set printing shards for exact-printing matches, the
-  MTG Arena card ids and the card ratings from `config/card-ratings.jsonl`.
+  MTG Arena card ids and rarity, the rules text (`texts.json.gz`, read by the API only when Claude needs it)
+  and the card ratings from `config/card-ratings.jsonl`.
 - **Card ratings** (`deckbuilder data rate`, Claude through the Claude Code CLI) are still stored in the index
   but no longer used by the engine.
 - **Synergy**: in every theme, each member pairs with each payoff (a Cat with every card that rewards Cats).
   A card joins a deck for the links it adds to the cards already in it; a deck's synergy is its average links
   per card, 0-100 as 100 × links / (links + 8). Decks are ranked by it.
+- **Improve** (`DeckImprover`): the engine scans the whole card pool for cards in the deck's colors and format
+  (on MTG Arena, or owned) that add links to the deck, and lands naming two of its colors in a free mana ability.
+  Each addition takes as many copies as the wildcard budget (by Arena rarity: the lowest rarity of the card's
+  Arena printings) and the change limit allow; the engine cuts the copies working with the fewest cards, never
+  below the deck's minimums (theme members, removal, creatures), and computes the synergy change exactly. It
+  picks its own set at once; Claude then reviews the menu (by id only), picks the additions that play well,
+  names cards never to cut and flags links that do nothing in play. Every suggestion is shown as a swap — the copies
+  that go out, the card that comes in — with its own Replace button; nothing is ticked. After each swap the rest
+  are sized again for the deck as it is then (`/api/decks/swaps`), so a line always does what it says, and Undo
+  puts a swap back. The result is a saved deck (the full list, per signed-in user) with a list of the copies to craft.
+- **Your decks, built from nothing** (signed in): start an empty deck, pick the format it is for, add cards by name (each is pinned:
+  suggestions never cut it), and ask for more — five cards, ten, or as many as fit. Searching offers a page of 100 hits at a time as
+  rows or card images, every card or only the ones you own (with the copies you have), and only cards the deck's format allows; the
+  add button adds one copy and leaves the results where they are. Lands are never added behind your back: "Add a mana base" fills
+  them in as your own cards (owned lands of the deck's colors, then basics, as many as the curve wants), and you edit them like any
+  other card. The engine lists cards that work with the deck; Claude picks from them and may name other
+  cards, each checked against the card data (it exists, in the deck's colors, legal, on Arena or owned, within budget) before it
+  counts. New cards fill empty slots before anything is cut: such a line reads "4 free slots → 4× card" with an Add button, the
+  others "cards out → card in" with Replace, and the other cards that fit are folded away below. Such a deck's unit id is `custom-` plus its
+  colors, so the guide and every deck endpoint take it like a theme.
+- **Decks as text**: "Import a deck" takes a list pasted from MTG Arena's Export deck (or Moxfield, Archidekt): `4 Opt (FDN) 512`
+  lines, looked up like a collection import, the sideboard left out and the name from Arena's About block kept; nothing is pinned.
+  "Edit as text" on a deck shows it the same way, to copy out or change: saving makes the lines the deck (name, colors, format and
+  pins that are still in it stay), and lines naming no card are listed rather than guessed.
+- **How to play**: Claude reads the deck's cards (rules text from `texts.json.gz` of the index) under short ids
+  and names cards only by those ids, so a guide cannot name a card the deck does not have. Guides and reviews
+  are stored in the database by the hash of what they were written from and shared by every user; a request runs
+  as a job the page polls, so the player can leave the page meanwhile.
 - **Themes come from card data**, at `data build`: creature types (members: creatures of the type and
   token makers; payoffs: cards whose text names it), Scryfall Tagger `synergy-*` tags (payoffs) with
   the cards of that type, keyword or token (members), and the mechanics in `config/themes.yaml`. A theme
@@ -76,7 +110,7 @@ src/DeckBuilder.Core       engine: model, CSV providers, Arena JSON, matching, f
 src/DeckBuilder.Contracts  request/response types of the API
 src/DeckBuilder.DataBuild  Scryfall download, YAML config compiler, rule tagger, index writer/reader
 src/DeckBuilder.ArenaReader  reads the card collection from the running MTG Arena client (Windows)
-src/DeckBuilder.Cli        `data build`, `data rate`, `card <name>`, `suggest <csv>`
+src/DeckBuilder.Cli        `data build`, `data rate`, `card <name>`, `suggest <csv>`, `improve <csv> --deck <id>`
 src/DeckBuilder.Api        ASP.NET Core host: analysis and lookup endpoints, Google sign-in, SQLite, serves the web app
 src/DeckBuilder.Web        React + TypeScript + Vite app (PWA); its build lands in the API's wwwroot
 tests/                     xUnit suites for Core, DataBuild, the Arena reader and the API (integration); Vitest in src/DeckBuilder.Web
@@ -131,6 +165,9 @@ dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts
 `suggest` accepts `--format standard|historic|timeless|pioneer|modern|legacy|vintage|pauper` and
 `--lang pl`; Historic and Timeless are MTG Arena's formats. The web app picks the format on the Decks page.
 
+`improve` lists the engine's additions for one deck (no Claude): `improve my-collection.csv --deck typal-cat-WR
+--budget 8,4,2,0 --changes 8` (wildcards: common, uncommon, rare, mythic).
+
 ## API
 
 | Endpoint | Purpose |
@@ -146,9 +183,20 @@ dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts
 | `PUT/DELETE /api/collections/{id}/cards/{cardId}` | `{ quantity }` sets copies (0 removes); DELETE removes; both return the card and the new counts |
 | `POST /api/collections/{id}/cards/{cardId}/move` | `{ targetId, quantity }` → moves copies to another collection |
 | `GET /api/collections/find?q=` | Which collections hold cards whose name contains the query |
-| `GET /api/cards/search?q=` | Cards by name (exact name, then name or word starting with the query, then containing it; most played first), for the add-cards search |
+| `GET /api/cards/image?name=` | Redirect to a card's normal-size image on Scryfall's CDN (`back=true` for the back face), for previews of names in text |
+| `GET /api/cards/search?q=` | Cards whose name, type line or rules text holds every word of the query (anywhere inside a word): exact name first, then name matches, then text matches; most played first. `owned=true` searches only the signed-in user's own cards (wishlists aside) and gives the copies they have; `format=` keeps to what that format allows; `limit`/`offset` page through the matches, and the reply says how many there are |
 | `POST /api/cards/resolve` | Lookup only: rows in, the matching cards as an index slice out |
 | `GET /api/meta` | Tags, rules, archetypes and engine settings of the loaded index |
+| `POST /api/decks/evaluate` | Source plus `unitId` and `cards` (a full list by name) → the deck of that list, with owned copies and rule warnings |
+| `POST /api/decks/resolve` | Same plus `additions` and `keep` → the new list, the cuts, synergy and the wildcards the new copies take |
+| `POST /api/decks/swaps` | Same plus suggested cards (`id`, `name`, `copies`) and the wildcards left → each one sized on its own for the list as it is: the copies that fit and what they replace; cards that cannot come in are left out |
+| `POST /api/decks/improve` | Same plus `budget` (wildcards per rarity) and `maxChanges` → the menu of additions, the engine's plan, Claude's review (cached, or a job id) |
+| `POST /api/decks/guide` | `unitId`, `cards`, `lang` → the guide (cached, or a job id); `cachedOnly` only looks, `refresh` writes it again |
+| `GET /api/ai/jobs/{id}` | A Claude job: running, done (guide or review) or failed |
+| `GET /api/saved-decks`, `PUT/DELETE /api/saved-decks/{unitId}` | The signed-in user's changed decks (full lists) |
+| `GET/POST /api/custom-decks`, `PUT/DELETE /api/custom-decks/{id}` | The signed-in user's decks built from nothing: name, picked colors, format, chosen cards, pinned cards |
+| `POST /api/custom-decks/import` | `text` (a deck list) and `name` → a new deck, or with `into` the cards of that deck replaced; returns the deck, the sideboard left out and the lines that matched no card |
+| `POST /api/decks/complete` | Source plus `colors` and the chosen `cards` → the deck (unit id `custom-…`); `lands: false` leaves the mana base out |
 | `GET /api/me`, `/auth/login/google`, `POST /auth/logout` | Account |
 
 Every `POST`, and the Arena read, needs the `X-Requested-With: XMLHttpRequest` header, the cross-site request forgery
@@ -171,6 +219,13 @@ guard for cookie sessions.
   oracle id. Refresh with `data rate` (see below); a run resumes where the last one stopped.
 
 Config is validated at build time; unknown tags or roles fail the build.
+
+The `Claude` section of the API settings (appsettings or `appsettings.Local.json`) sets the CLI: `Command`
+(default `claude` on PATH; a full path picks another install, e.g. the CLI of the Claude desktop app for newer
+models), `Model` (`opus`), `Effort` (`medium`), `TimeoutSeconds` (300), `MaxConcurrent` (2 runs at a time),
+`DailyLimit` (30 new answers per user per day) and `Enabled`. The CLI must be signed in (`claude auth login`)
+as the user the API runs as. Without it the guide and the review are off and Improve shows the engine's
+choice only. When the server has sign-in, only signed-in users can have answers written.
 
 ## Accounts: Google sign-in
 

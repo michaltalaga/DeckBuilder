@@ -80,6 +80,12 @@ public static class IndexWriter
         doc.FaceType = faceType.ToArray();
         doc.TagVal = tagVal.ToArray();
 
+        if (cards.Any(c => c.ArenaRarity >= 0))
+        {
+            doc.ArenaRarity = new int[n];
+            for (var i = 0; i < n; i++) doc.ArenaRarity[i] = cards[i].ArenaRarity;
+        }
+
         if (cards.Any(c => c.Rating >= 0))
         {
             fitKeys ??= [];
@@ -156,9 +162,24 @@ public static class IndexWriter
         return ArenaIdMap.FromPairs(pairs);
     }
 
+    /// <summary>The rules text of each card (see <see cref="CardTexts"/>).</summary>
+    public static CardTexts Texts(IReadOnlyList<ProcessedCard> cards)
+        => new(cards.Select(TextOf).ToArray());
+
+    public static string TextOf(ProcessedCard card)
+    {
+        if (card.Faces.Length == 1) return card.Faces[0].OracleText;
+        return string.Join("\n// ", card.Faces.Select(f =>
+        {
+            var stats = f.Power == -2 || f.Toughness == -2 ? " */*" : f.Power >= 0 ? $" {f.Power}/{f.Toughness}" : "";
+            var cost = f.ManaCost.Length > 0 ? " " + f.ManaCost : "";
+            return $"{f.Name}{cost} ({f.TypeLine}){stats}: {f.OracleText}";
+        }));
+    }
+
     public sealed record WrittenIndex(string Version, string VersionDir, IndexManifest Manifest);
 
-    /// <summary>Writes cards.bin.gz, meta.json, printing-ids.bin, arena-ids.bin and shards under a content-hashed version folder, then manifest.json.</summary>
+    /// <summary>Writes cards.bin.gz, meta.json, printing-ids.bin, arena-ids.bin, texts.json.gz and shards under a content-hashed version folder, then manifest.json.</summary>
     public static async Task<WrittenIndex> WriteAsync(string outDir, IReadOnlyList<ProcessedCard> cards, IReadOnlyList<PrintingRecord> printings, ArenaIdMap arenaIds, IndexMeta meta, bool keepOld, CancellationToken ct)
     {
         // Ratings carry a fit for the plans only; themes are judged by rating and membership.
@@ -166,6 +187,7 @@ public static class IndexWriter
         var shards = BuildShards(cards, printings);
         var blob = PrintingIdBlob(cards);
         var arenaBlob = arenaIds.ToBytes();
+        var textsJson = Texts(cards).ToJson();
 
         // The version hashes the content only: no version, and no build time.
         var builtAt = meta.BuiltAt;
@@ -185,6 +207,7 @@ public static class IndexWriter
         Append(sha, metaBytes);
         Append(sha, blob);
         Append(sha, arenaBlob);
+        Append(sha, textsJson);
         foreach (var (_, bytes) in shardBytes) Append(sha, bytes);
         sha.TransformFinalBlock([], 0, 0);
         var version = Convert.ToHexString(sha.Hash!)[..12].ToLowerInvariant();
@@ -193,6 +216,7 @@ public static class IndexWriter
         meta.Version = version;
         meta.BuiltAt = builtAt;
         cardsBytes = IndexBinary.WriteGzip(doc);
+        var textsBytes = CardTexts.Gzip(textsJson);
         metaBytes = JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta);
 
         var versionDir = Path.Combine(outDir, version);
@@ -202,6 +226,7 @@ public static class IndexWriter
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "meta.json"), metaBytes, ct);
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "printing-ids.bin"), blob, ct);
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "arena-ids.bin"), arenaBlob, ct);
+        await File.WriteAllBytesAsync(Path.Combine(versionDir, "texts.json.gz"), textsBytes, ct);
         foreach (var (set, bytes) in shardBytes)
             await File.WriteAllBytesAsync(Path.Combine(printingsDir, set + ".json"), bytes, ct);
 
@@ -215,6 +240,7 @@ public static class IndexWriter
             Meta = Describe(version + "/meta.json", metaBytes),
             PrintingIds = Describe(version + "/printing-ids.bin", blob),
             ArenaIds = Describe(version + "/arena-ids.bin", arenaBlob),
+            Texts = Describe(version + "/texts.json.gz", textsBytes),
             Sets = shardBytes.Select(s => s.Key).ToArray(),
         };
         Directory.CreateDirectory(outDir);

@@ -5,6 +5,7 @@ import { findCards } from '../api';
 import CollectionFormSheet from '../components/CollectionFormSheet';
 import { Icon, kindIcon } from '../components/Icons';
 import QuickImport from '../components/QuickImport';
+import { cardTap, normalImage } from '../components/CardPreview';
 import { Paper, Progress } from '../components/Ui';
 import { formatAgo, useT } from '../i18n';
 import { useAppState } from '../store';
@@ -138,7 +139,7 @@ export default function CollectionsPage() {
             ) : (
               <Paper className="paper-tight">
                 {found.map((card) => (
-                  <div key={card.name} className="card-row static">
+                  <div key={card.name} className="card-row static" {...cardTap(card.name, normalImage(card.image))}>
                     {card.image ? <img className="card-thumb" src={card.image} alt="" loading="lazy" decoding="async" crossOrigin="anonymous" /> : <span className="card-thumb placeholder" />}
                     <span className="card-main">
                       <span className="card-name">

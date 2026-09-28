@@ -119,6 +119,9 @@ public sealed class SimpleCsvProvider : ICollectionProvider
         quantityDefaultsToOne: true);
 }
 
+/// <summary>A pasted deck list as its export wrote it: the deck's own cards, the sideboard kept apart, and the name when the export carries one.</summary>
+public sealed record ParsedDeckList(string? Name, IReadOnlyList<CollectionRow> Deck, IReadOnlyList<CollectionRow> Sideboard);
+
 /// <summary>Plain text lists: "4 Lightning Bolt (M10) 146", "4x Lightning Bolt", "Lightning Bolt".</summary>
 public static partial class TextListParser
 {
@@ -139,29 +142,72 @@ public static partial class TextListParser
         return lines > 0 && matches >= Math.Max(1, lines * 0.8);
     }
 
+    /// <summary>Every card line, whatever section it stands in: a collection owns its sideboard too.</summary>
     public static IEnumerable<CollectionRow> Read(string text)
     {
+        var list = ReadDeck(text);
+        return list.Sideboard.Count == 0 ? list.Deck : list.Deck.Concat(list.Sideboard).OrderBy(r => r.Line);
+    }
+
+    /// <summary>
+    /// The same lines read as one deck: cards under "Sideboard" stay out of it, and MTG Arena's "About" block gives the deck its name.
+    /// Everything else — no heading at all, "Deck", "Commander", "Companion" — is the deck. A sideboard set apart by nothing but a
+    /// blank line cannot be told from the deck, so it counts as part of it.
+    /// </summary>
+    public static ParsedDeckList ReadDeck(string text)
+    {
+        var deck = new List<CollectionRow>();
+        var sideboard = new List<CollectionRow>();
+        string? name = null;
+        var section = "deck";
         var lineNo = 0;
         foreach (var raw in text.Split('\n'))
         {
             lineNo++;
             var line = raw.Trim();
-            if (line.Length == 0 || line.StartsWith("//", StringComparison.Ordinal) || line.StartsWith('#')) continue;
-            if (IsSectionHeader(line)) continue;
-            var m = LineRegex().Match(line);
-            if (!m.Success) continue;
-            var qty = m.Groups["qty"].Success ? CollectionRow.ParseQuantity(m.Groups["qty"].Value) : 1;
-            var set = m.Groups["set"].Success ? m.Groups["set"].Value.ToLowerInvariant() : null;
-            var num = m.Groups["num"].Success && set is not null ? m.Groups["num"].Value : null;
-            var name = m.Groups["name"].Value.Trim();
-            if (num is null && m.Groups["num"].Success) name = (name + " " + m.Groups["num"].Value).Trim();
-            yield return new CollectionRow(lineNo, name, qty, set, num, null, Finish.Unknown, null);
+            if (IsNoise(line)) continue;
+            if (SectionOf(line) is { } heading)
+            {
+                section = heading;
+                continue;
+            }
+            if (section == "about")
+            {
+                if (name is null && line.StartsWith("Name ", StringComparison.OrdinalIgnoreCase)) name = line[5..].Trim();
+                continue;
+            }
+            if (TryRead(line, lineNo) is { } row) (section == "sideboard" ? sideboard : deck).Add(row);
         }
+        return new ParsedDeckList(name is { Length: > 0 } ? name : null, deck, sideboard);
     }
 
-    private static bool IsSectionHeader(string line)
+    private static bool IsNoise(string line)
+        => line.Length == 0 || line.StartsWith("//", StringComparison.Ordinal) || line.StartsWith('#');
+
+    private static CollectionRow? TryRead(string line, int lineNo)
+    {
+        var m = LineRegex().Match(line);
+        if (!m.Success) return null;
+        var qty = m.Groups["qty"].Success ? CollectionRow.ParseQuantity(m.Groups["qty"].Value) : 1;
+        var set = m.Groups["set"].Success ? m.Groups["set"].Value.ToLowerInvariant() : null;
+        var num = m.Groups["num"].Success && set is not null ? m.Groups["num"].Value : null;
+        var name = m.Groups["name"].Value.Trim();
+        if (num is null && m.Groups["num"].Success) name = (name + " " + m.Groups["num"].Value).Trim();
+        // MTG Arena writes its own rebalanced cards as "A-Name"; the card data knows the paper name only.
+        if (name.Length > 2 && name.StartsWith("A-", StringComparison.Ordinal)) name = name[2..];
+        return new CollectionRow(lineNo, name, qty, set, num, null, Finish.Unknown, null);
+    }
+
+    /// <summary>The section a heading line opens ("deck", "sideboard" or "about"), or null when the line is not a heading.</summary>
+    private static string? SectionOf(string line)
     {
         var l = line.TrimEnd(':').Trim().ToLowerInvariant();
-        return l is "deck" or "sideboard" or "commander" or "companion" or "maybeboard" or "mainboard" or "main" or "sb";
+        return l switch
+        {
+            "deck" or "mainboard" or "main" or "commander" or "companion" => "deck",
+            "sideboard" or "maybeboard" or "sb" => "sideboard",
+            "about" => "about",
+            _ => null,
+        };
     }
 }

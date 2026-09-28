@@ -56,10 +56,8 @@ public sealed class CandidatePool
 
     public static CandidatePool Build(AnalysisUnit unit, Collection collection, Format? format)
     {
-        var archetype = unit.Archetype;
         var spells = new List<Candidate>();
         var lands = new List<Candidate>();
-        var splash = unit.SecondaryColors;
 
         foreach (var owned in collection.CardsById)
         {
@@ -72,53 +70,61 @@ public sealed class CandidatePool
             if (format is { } rf && card.IsRestricted(rf)) maxCopies = Math.Min(1, maxCopies);
             if (maxCopies <= 0) continue;
 
-            var hits = new List<SelectorHit>();
-            var fit = 0.0;
-            var hardExcluded = false;
-            Collect(SelectorGroup.Engine, archetype.Engines);
-            Collect(SelectorGroup.Payoff, archetype.Payoffs);
-            Collect(SelectorGroup.Fuel, archetype.Fuel);
-            Collect(SelectorGroup.Support, archetype.Support);
-            Collect(SelectorGroup.Avoid, archetype.Avoid);
-
-            var pipPenalty = 0.0;
-            if (splash != Color.None)
-            {
-                foreach (var color in Colors.Each(splash))
-                {
-                    if (card.Cost.MonoPipCount(color) >= 2)
-                    {
-                        pipPenalty = archetype.Weights.SecondaryDoublePip;
-                        break;
-                    }
-                }
-            }
-
-            var candidate = new Candidate
-            {
-                Owned = owned,
-                MaxCopies = maxCopies,
-                Fit = fit,
-                PipPenalty = pipPenalty,
-                HardExcluded = hardExcluded,
-                Hits = hits,
-            };
-
+            var candidate = Describe(unit, owned, maxCopies);
             if (card.IsLand) lands.Add(candidate);
-            else if (!hardExcluded) spells.Add(candidate);
+            else if (!candidate.HardExcluded) spells.Add(candidate);
+        }
 
-            void Collect(SelectorGroup group, Selector[] selectors)
+        return new CandidatePool(unit, spells, lands);
+    }
+
+    /// <summary>How the card fits the unit's archetype: the selectors it matches, their summed weight and the splash penalty.</summary>
+    public static Candidate Describe(AnalysisUnit unit, OwnedCard owned, int maxCopies)
+    {
+        var archetype = unit.Archetype;
+        var card = owned.Card;
+        var hits = new List<SelectorHit>();
+        var fit = 0.0;
+        var hardExcluded = false;
+        Collect(SelectorGroup.Engine, archetype.Engines);
+        Collect(SelectorGroup.Payoff, archetype.Payoffs);
+        Collect(SelectorGroup.Fuel, archetype.Fuel);
+        Collect(SelectorGroup.Support, archetype.Support);
+        Collect(SelectorGroup.Avoid, archetype.Avoid);
+
+        var pipPenalty = 0.0;
+        var splash = unit.SecondaryColors;
+        if (splash != Color.None)
+        {
+            foreach (var color in Colors.Each(splash))
             {
-                foreach (var selector in selectors)
+                if (card.Cost.MonoPipCount(color) >= 2)
                 {
-                    if (!selector.Matches(card)) continue;
-                    hits.Add(new SelectorHit(group, selector));
-                    fit += selector.Weight;
-                    if (group == SelectorGroup.Avoid && selector.HardExclude) hardExcluded = true;
+                    pipPenalty = archetype.Weights.SecondaryDoublePip;
+                    break;
                 }
             }
         }
 
-        return new CandidatePool(unit, spells, lands);
+        return new Candidate
+        {
+            Owned = owned,
+            MaxCopies = maxCopies,
+            Fit = fit,
+            PipPenalty = pipPenalty,
+            HardExcluded = hardExcluded,
+            Hits = hits,
+        };
+
+        void Collect(SelectorGroup group, Selector[] selectors)
+        {
+            foreach (var selector in selectors)
+            {
+                if (!selector.Matches(card)) continue;
+                hits.Add(new SelectorHit(group, selector));
+                fit += selector.Weight;
+                if (group == SelectorGroup.Avoid && selector.HardExclude) hardExcluded = true;
+            }
+        }
     }
 }

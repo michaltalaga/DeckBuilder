@@ -12,7 +12,8 @@ public sealed record StatusDto(
     string IndexVersion,
     string ScryfallUpdatedAt,
     int CardCount,
-    IReadOnlyList<string> Providers);
+    IReadOnlyList<string> Providers,
+    bool Ai = false);
 
 public sealed record UserInfo(string Id, string Name, string? Email, string? AvatarUrl, string Provider);
 
@@ -68,6 +69,29 @@ public sealed record ResolveResponse(
 [JsonSerializable(typeof(MoveCardResult))]
 [JsonSerializable(typeof(CardSearchResult))]
 [JsonSerializable(typeof(FindCardsResult))]
+[JsonSerializable(typeof(EvaluateRequest))]
+[JsonSerializable(typeof(ResolveDeckRequest))]
+[JsonSerializable(typeof(ResolveDeckResponse))]
+[JsonSerializable(typeof(SwapsRequest))]
+[JsonSerializable(typeof(SwapsResponse))]
+[JsonSerializable(typeof(GuideRequest))]
+[JsonSerializable(typeof(GuideResponse))]
+[JsonSerializable(typeof(GuideDto))]
+[JsonSerializable(typeof(ImproveRequest))]
+[JsonSerializable(typeof(ImproveResponse))]
+[JsonSerializable(typeof(ReviewDto))]
+[JsonSerializable(typeof(AiJobDto))]
+[JsonSerializable(typeof(IReadOnlyList<SavedDeckDto>))]
+[JsonSerializable(typeof(SavedDeckDto))]
+[JsonSerializable(typeof(SaveDeckRequest))]
+[JsonSerializable(typeof(IReadOnlyList<DeckCardDto>))]
+[JsonSerializable(typeof(IReadOnlyList<CustomDeckDto>))]
+[JsonSerializable(typeof(CustomDeckDto))]
+[JsonSerializable(typeof(SaveCustomDeckRequest))]
+[JsonSerializable(typeof(ImportDeckRequest))]
+[JsonSerializable(typeof(ImportDeckResponse))]
+[JsonSerializable(typeof(CompleteDeckRequest))]
+[JsonSerializable(typeof(IReadOnlyList<string>))]
 public partial class ContractsJsonContext : JsonSerializerContext
 {
 }

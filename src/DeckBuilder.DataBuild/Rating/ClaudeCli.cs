@@ -127,6 +127,20 @@ public sealed class ClaudeCli
         return fatal.Any(f => message.Contains(f, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>The executable <paramref name="command"/> starts (see <see cref="Resolve"/>), or null when there is none.</summary>
+    public static string? Find(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return null;
+        var resolved = Resolve(command);
+        if (Path.IsPathRooted(resolved) || resolved.Contains('/') || resolved.Contains('\\')) return File.Exists(resolved) ? Path.GetFullPath(resolved) : null;
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var path = Path.Combine(dir, resolved);
+            if (File.Exists(path)) return path;
+        }
+        return null;
+    }
+
     /// <summary>
     /// Process.Start runs executables only; an npm install puts claude.cmd on PATH, which starts
     /// node_modules/@anthropic-ai/claude-code/bin/claude.exe next to it.

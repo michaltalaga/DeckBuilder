@@ -1,47 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from '../actions';
-import { searchCards } from '../api';
 import { useT } from '../i18n';
 import type { CardHit } from '../types';
+import { useCardSearch } from '../useCardSearch';
 import type { CollectionEditor } from '../useCollectionEditor';
 import { Icon } from './Icons';
-import ManaCost from './ManaCost';
+import SearchResults from './SearchResults';
 import Sheet from './Sheet';
 
-/** Search the card database by name and add copies one tap at a time; the sheet stays open for the next card. */
+/** Search the card database and add copies one tap at a time; the sheet and its results stay put for the next card. */
 export default function AddCardsSheet({ open, editor, onClose, onImport }: { open: boolean; editor: CollectionEditor; onClose: () => void; onImport: () => void }) {
   const t = useT();
   const [query, setQuery] = useState('');
-  const [hits, setHits] = useState<CardHit[]>([]);
-  const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
-  const request = useRef(0);
+  const search = useCardSearch(query);
 
   useEffect(() => {
-    if (!open) {
-      setQuery('');
-      setHits([]);
-    }
+    if (!open) setQuery('');
   }, [open]);
-
-  useEffect(() => {
-    const trimmed = query.trim();
-    const current = ++request.current;
-    if (trimmed.length < 2) {
-      setHits([]);
-      setSearching(false);
-      return;
-    }
-    setSearching(true);
-    const timer = setTimeout(() => {
-      void searchCards(trimmed, 12).then((cards) => {
-        if (request.current !== current) return;
-        setHits(cards);
-        setSearching(false);
-      });
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [query]);
 
   const owned = new Map((editor.detail?.cards ?? []).map((c) => [c.name, c]));
 
@@ -64,13 +40,7 @@ export default function AddCardsSheet({ open, editor, onClose, onImport }: { ope
 
   return (
     <Sheet open={open} onClose={onClose} title={t('add.title', editor.detail?.name ?? '')} className="sheet-tall">
-      <form
-        className="search-box mb-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (hits[0]) void add(hits[0]);
-        }}
-      >
+      <div className="search-box mb-2">
         <Icon name="search" size={18} className="muted" />
         <input
           className="search-input"
@@ -84,9 +54,9 @@ export default function AddCardsSheet({ open, editor, onClose, onImport }: { ope
           autoCorrect="off"
           spellCheck={false}
         />
-      </form>
+      </div>
 
-      {query.trim().length < 2 ? (
+      {!search.active ? (
         <div className="muted small add-hint">
           <p>{t('add.hint')}</p>
           <p>
@@ -96,30 +66,18 @@ export default function AddCardsSheet({ open, editor, onClose, onImport }: { ope
             </button>
           </p>
         </div>
-      ) : hits.length === 0 ? (
-        <p className="muted small add-hint">{searching ? t('add.searching') : t('add.none')}</p>
+      ) : search.total === 0 ? (
+        <p className="muted small add-hint">{search.busy ? t('add.searching') : t('add.none')}</p>
       ) : (
-        <div className="hit-list">
-          {hits.map((hit) => {
-            const have = owned.get(hit.name);
-            return (
-              <div key={hit.name} className="card-row static">
-                {hit.image ? <img className="card-thumb" src={hit.image} alt="" loading="lazy" decoding="async" crossOrigin="anonymous" /> : <span className="card-thumb placeholder" />}
-                <span className="card-main">
-                  <span className="card-name">
-                    {hit.name} <ManaCost cost={hit.manaCost} />
-                  </span>
-                  <span className="card-sub">{hit.typeLine}</span>
-                  {have && <span className="card-have">{t('add.have', have.quantity)}</span>}
-                </span>
-                <button type="button" className={`btn ${have ? 'btn-outlined' : 'btn-filled'} btn-small`} onClick={() => void add(hit)} disabled={adding === hit.name} aria-label={t('qty.more', hit.name)}>
-                  <Icon name="plus" size={16} />
-                  {have ? '1' : t('collection.add')}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+        <SearchResults
+          hits={search.hits}
+          total={search.total}
+          busy={search.busy}
+          onAdd={(hit) => void add(hit)}
+          addLabel={t('collection.add')}
+          have={(hit) => owned.get(hit.name)?.quantity}
+          onMore={search.more}
+        />
       )}
     </Sheet>
   );

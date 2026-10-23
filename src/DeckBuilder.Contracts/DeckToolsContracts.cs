@@ -1,69 +1,112 @@
 namespace DeckBuilder.Contracts;
 
-// Working with one deck as a card list: evaluating a changed list, the "How to play" guide and "Improve this deck"
-// (both written by Claude on the server), and the decks a signed-in user saved.
+// Decks built and changed by Claude from the player's own cards (Build, Suggest, Improve, What can I build?), the guide to playing a
+// deck, and the decks a signed-in user keeps. The cards a request may use come from the source, as in the analysis: collection text,
+// or the signed-in user's stored collections.
 
 /// <summary>Copies of one card of a deck list, by exact card name; basic lands are listed like any card.</summary>
 public sealed record DeckCardDto(string Name, int Copies);
 
-/// <summary>The deck of an explicit list for a theme unit, with owned copies from the source (as in <see cref="BuildRequest"/>).</summary>
-public sealed record EvaluateRequest(
-    string? Text,
-    string? Provider,
-    string? Format,
-    string? Lang,
-    string UnitId,
-    IReadOnlyList<DeckCardDto> Cards,
-    IReadOnlyList<Guid>? CollectionIds = null);
+public sealed record WildcardsDto(int Common, int Uncommon, int Rare, int Mythic);
 
-/// <summary>The headline numbers of a deck list (the before/after bar of Improve).</summary>
-public sealed record DeckStatsDto(double Synergy, double LinksPerCard, double AverageMv, int TotalCards);
+/// <summary>A package of a deck's engine: the cards that make something happen, the cards that pay it off (names), and how.</summary>
+public sealed record EnginePackageDto(string Name, IReadOnlyList<string> Enablers, IReadOnlyList<string> Payoffs, string How);
+
+/// <summary>What one card does in a deck: its roles (engine, threat, interaction, early, card-advantage, ramp, protection) and why it is there.</summary>
+public sealed record CardNoteDto(string Name, IReadOnlyList<string> Roles, string Why);
 
 /// <summary>
-/// A deck list with cards added, in order: the engine cuts what they replace (spells: the copies working with the fewest cards, keeping
-/// the deck's minimums; lands: basics). <paramref name="Keep"/> names cards never to cut.
+/// Claude's plan for a deck, kept with it: its name, pace (aggro, midrange, control or combo), how it wins, its engine, how many lands
+/// it plays and a note on each card. Every later suggestion for the deck starts from it.
 /// </summary>
-public sealed record ResolveDeckRequest(
-    string? Text,
-    string? Provider,
-    string? Format,
-    string? Lang,
-    string UnitId,
-    IReadOnlyList<DeckCardDto> Cards,
-    IReadOnlyList<DeckCardDto> Additions,
-    IReadOnlyList<string>? Keep = null,
-    IReadOnlyList<Guid>? CollectionIds = null);
-
-/// <summary>The new list, the copies cut, its numbers and the wildcards crafting the new copies takes.</summary>
-public sealed record ResolveDeckResponse(IReadOnlyList<DeckCardDto> Cards, IReadOnlyList<DeckCardDto> Cuts, DeckStatsDto Stats, WildcardsDto Crafts);
-
-/// <summary>A suggested card to size again: its id among the suggestions, its name and the copies suggested.</summary>
-public sealed record SwapCardDto(string Id, string Name, int Copies);
+public sealed record DeckPlanDto(string Name, string Pace, string Plan, IReadOnlyList<EnginePackageDto> Engine, int Lands, IReadOnlyList<CardNoteDto> Notes);
 
 /// <summary>
-/// Suggested cards sized again for the deck list as it is now, each on its own: the copies that fit <paramref name="Budget"/> (the
-/// wildcards left) and the copies each one replaces, so any of them can be made next. <paramref name="Keep"/> names cards never to cut.
+/// Build: a deck from a request in the player's own words, from the cards of the source. <paramref name="Colors"/> (WUBRG letters) and
+/// <paramref name="Format"/> are left to Claude when empty; with a <paramref name="Budget"/>, Claude may swap in cards to craft.
+/// <paramref name="Refresh"/> builds again even when the same request was answered before.
 /// </summary>
-public sealed record SwapsRequest(
+public sealed record BuildDeckRequest(
+    string? Text,
+    string? Provider,
+    string? Request,
+    string? Format,
+    string? Colors,
+    WildcardsDto? Budget,
+    string? Lang,
+    IReadOnlyList<Guid>? CollectionIds = null,
+    bool Refresh = false);
+
+/// <summary>
+/// One change to a deck: <paramref name="Copies"/> copies of <paramref name="Card"/> brought in (the player owns <paramref name="Owned"/>;
+/// <paramref name="Craft"/> are crafted with <paramref name="Rarity"/> wildcards) in place of <paramref name="Out"/>, empty while the
+/// deck has free slots.
+/// </summary>
+public sealed record ChangeDto(CardRefDto Card, int Copies, int Owned, int Craft, string Rarity, IReadOnlyList<DeckCardDto> Out, IReadOnlyList<string> Roles, string Why);
+
+/// <summary>
+/// The deck Claude built: its 60 cards and plan. <paramref name="Crafted"/> are the crafting swaps made to the deck of owned cards,
+/// <paramref name="Revised"/> says the checks sent Claude's first deck back once, <paramref name="Fixes"/> what the app changed to keep
+/// to the rules, <paramref name="Dropped"/> card names Claude gave that the card data ruled out.
+/// </summary>
+public sealed record DesignDto(
+    string Name,
+    string Colors,
+    string? Format,
+    IReadOnlyList<DeckCardDto> Cards,
+    DeckPlanDto Plan,
+    IReadOnlyList<ChangeDto> Crafted,
+    bool Revised,
+    IReadOnlyList<string> Fixes,
+    IReadOnlyList<string> Dropped,
+    DateTime CreatedAt);
+
+/// <summary>
+/// <paramref name="Status"/>: "ready" (the answer is set), "running" (poll <paramref name="JobId"/>), "signin" (Claude needs a signed-in
+/// user), "unavailable" (Claude is not set up on the server), "limit" (daily limit reached) or "failed" (<paramref name="Error"/>).
+/// </summary>
+public sealed record DesignResponse(string Status, DesignDto? Design = null, string? JobId = null, string? Error = null);
+
+/// <summary>
+/// Suggest and Improve: the next cards for a deck so far, or swaps for a full one. <paramref name="Pinned"/> stay; <paramref name="Plan"/>
+/// is the deck's plan (none: Claude writes one); at most <paramref name="MaxCopies"/> copies come in; with a <paramref name="Budget"/>
+/// cards the player does not own may be crafted. <paramref name="Request"/> is what the player wants changed, in their words.
+/// </summary>
+public sealed record SuggestRequest(
     string? Text,
     string? Provider,
     string? Format,
     string? Lang,
-    string UnitId,
+    string? Colors,
     IReadOnlyList<DeckCardDto> Cards,
-    IReadOnlyList<SwapCardDto> Additions,
-    WildcardsDto Budget,
-    IReadOnlyList<string>? Keep = null,
-    IReadOnlyList<Guid>? CollectionIds = null);
+    IReadOnlyList<string>? Pinned,
+    DeckPlanDto? Plan,
+    WildcardsDto? Budget,
+    int MaxCopies,
+    string? Request = null,
+    IReadOnlyList<Guid>? CollectionIds = null,
+    bool Refresh = false);
 
-/// <summary>The suggested cards that can still come in, in the order asked (same ids); the others are left out.</summary>
-public sealed record SwapsResponse(IReadOnlyList<AdditionDto> Additions);
+/// <summary>The changes in Claude's order, every one checked; the deck's plan as it will be after them; <paramref name="Free"/> slots the deck had.</summary>
+public sealed record ChangesDto(DeckPlanDto Plan, string Colors, IReadOnlyList<ChangeDto> Changes, int Free, IReadOnlyList<string> Dropped, DateTime CreatedAt);
+
+public sealed record ChangesResponse(string Status, ChangesDto? Changes = null, string? JobId = null, string? Error = null);
+
+/// <summary>What can I build? Deck ideas from the whole collection of the source, in the format and colors given (none: any).</summary>
+public sealed record IdeasRequest(string? Text, string? Provider, string? Format, string? Colors, string? Lang, IReadOnlyList<Guid>? CollectionIds = null, bool Refresh = false);
+
+/// <summary>A deck the collection supports: picking it builds <paramref name="Request"/> in <paramref name="Colors"/>.</summary>
+public sealed record DeckIdeaDto(string Name, string Colors, string Pace, string Pitch, IReadOnlyList<string> KeyCards, string Request);
+
+public sealed record IdeasDto(IReadOnlyList<DeckIdeaDto> Ideas, DateTime CreatedAt);
+
+public sealed record IdeasResponse(string Status, IdeasDto? Ideas = null, string? JobId = null, string? Error = null);
 
 /// <summary>
 /// The guide to a deck list. <paramref name="CachedOnly"/> only looks for one written before; <paramref name="Refresh"/> writes a new one
 /// even when one exists.
 /// </summary>
-public sealed record GuideRequest(string? Format, string? Lang, string UnitId, IReadOnlyList<DeckCardDto> Cards, bool CachedOnly = false, bool Refresh = false);
+public sealed record GuideRequest(string? Format, string? Lang, IReadOnlyList<DeckCardDto> Cards, DeckPlanDto? Plan = null, bool CachedOnly = false, bool Refresh = false);
 
 /// <summary>A card named in a guide and what to do with it. Texts refer to cards as [[Card Name]].</summary>
 public sealed record GuideCardDto(string Card, string Text);
@@ -84,114 +127,36 @@ public sealed record GuideDto(
     IReadOnlyList<string> WatchOut,
     DateTime CreatedAt);
 
-/// <summary>
-/// <paramref name="Status"/>: "ready" (<paramref name="Guide"/> is set), "running" (poll <paramref name="JobId"/>), "none" (nothing cached),
-/// "signin" (writing one needs a signed-in user), "unavailable" (Claude is not set up on the server), "limit" (daily limit reached).
-/// </summary>
+/// <summary><paramref name="Status"/> as in <see cref="DesignResponse"/>, plus "none" (nothing cached).</summary>
 public sealed record GuideResponse(string Status, GuideDto? Guide = null, string? JobId = null, string? Error = null);
-
-public sealed record WildcardsDto(int Common, int Uncommon, int Rare, int Mythic);
-
-/// <summary>Suggestions for a deck list: at most <paramref name="MaxChanges"/> card copies changed, crafting within <paramref name="Budget"/>.</summary>
-public sealed record ImproveRequest(
-    string? Text,
-    string? Provider,
-    string? Format,
-    string? Lang,
-    string UnitId,
-    IReadOnlyList<DeckCardDto> Cards,
-    WildcardsDto Budget,
-    int MaxChanges,
-    IReadOnlyList<Guid>? CollectionIds = null,
-    bool Review = true,
-    IReadOnlyList<string>? Keep = null);
 
 public sealed record CardRefDto(string Name, string ManaCost, string TypeLine, string? Image, string? ImageLarge, string? ImageBack);
 
+/// <summary>A Claude job: "running", "done" (with the answer of its kind: guide, design, changes or ideas) or "failed".</summary>
+public sealed record AiJobDto(string Status, string Kind, GuideDto? Guide = null, DesignDto? Design = null, ChangesDto? Changes = null, IdeasDto? Ideas = null, string? Error = null);
+
 /// <summary>
-/// One suggested addition. <paramref name="Kind"/>: "synergy" or "mana". <paramref name="Owned"/> copies of the card are in the collection,
-/// <paramref name="Craft"/> need <paramref name="Rarity"/> wildcards. <paramref name="Links"/> other cards one copy works with afterwards;
-/// <paramref name="SynergyGain"/> is the deck's synergy change on its 0-100 scale. <paramref name="Cuts"/> are the copies it replaces when
-/// made on its own.
+/// A deck the user keeps: <paramref name="Colors"/> are picked on top of the cards' own, <paramref name="Cards"/> are its cards (lands
+/// too), <paramref name="Pinned"/> names cards suggestions never take out, <paramref name="Format"/> is the one it is built for (none: no
+/// legality limit) and <paramref name="Plan"/> is Claude's plan for it (none for a deck started by hand until Claude writes one).
 /// </summary>
-public sealed record AdditionDto(
-    string Id,
-    string Kind,
-    CardRefDto Card,
-    int Copies,
-    int Owned,
-    int Craft,
-    string Rarity,
-    int Links,
-    double SynergyGain,
-    int SourceGain,
-    bool Tapped,
-    string Reason,
-    IReadOnlyList<DeckCardDto> Cuts);
+public sealed record CustomDeckDto(Guid Id, string Name, string Colors, string? Format, IReadOnlyList<DeckCardDto> Cards, IReadOnlyList<string> Pinned, DateTime UpdatedAt, DeckPlanDto? Plan = null);
 
-/// <summary>An addition Claude chose (as it fits with the ones before it) or flagged, with its words.</summary>
-public sealed record ReviewPickDto(AdditionDto Addition, string Why);
+public sealed record SaveCustomDeckRequest(string Name, string? Colors, IReadOnlyList<DeckCardDto>? Cards, IReadOnlyList<string>? Pinned, string? Format = null, DeckPlanDto? Plan = null);
+
+/// <summary>A deck list pasted from MTG Arena, Moxfield or Archidekt ("4 Opt (FDN) 512" lines), to read without keeping it.</summary>
+public sealed record ParseDeckRequest(string? Text);
 
 /// <summary>
-/// Claude's review: the additions to make in order, cards of the deck never to cut (<paramref name="Keep"/>), and flags. For a deck built
-/// card by card Claude may also name cards the engine did not list: they come as picks too (ids n1, n2, …); the ones that did not fit
-/// with the picks (budget, card count) as <paramref name="Others"/>, sized as they could come in alone; and the names that cannot go into
-/// the deck at all (unknown, other colors, not legal, not on Arena and over budget) as <paramref name="Dropped"/>.
+/// The cards of a pasted deck list (the sideboard set apart) with the name the list gives, if any, and the lines that name no card this
+/// app knows. Nothing is kept: the app makes it a deck, or the cards of one.
 /// </summary>
-public sealed record ReviewDto(
-    string Summary,
-    IReadOnlyList<ReviewPickDto> Picks,
-    IReadOnlyList<string> Keep,
-    IReadOnlyList<ReviewPickDto> Flags,
-    DateTime CreatedAt,
-    IReadOnlyList<string>? Dropped = null,
-    IReadOnlyList<ReviewPickDto>? Others = null);
+public sealed record ParsedDeckDto(string? Name, IReadOnlyList<DeckCardDto> Cards, IReadOnlyList<DeckCardDto> Sideboard, IReadOnlyList<UnmatchedDto> Unmatched);
 
 /// <summary>
-/// The engine's menu of additions (each as it could be made on its own) and its own plan (menu additions as they fit together, same ids),
-/// and Claude's review: <paramref name="ReviewStatus"/> as <see cref="GuideResponse.Status"/>, plus "off" when no review was asked for.
-/// </summary>
-public sealed record ImproveResponse(
-    double Synergy,
-    IReadOnlyList<AdditionDto> Additions,
-    IReadOnlyList<AdditionDto> Plan,
-    string ReviewStatus,
-    ReviewDto? Review = null,
-    string? JobId = null,
-    string? Error = null);
-
-/// <summary>A Claude job: "running", "done" (with its guide or review) or "failed".</summary>
-public sealed record AiJobDto(string Status, string Kind, GuideDto? Guide = null, ReviewDto? Review = null, string? Error = null);
-
-/// <summary>A deck the user changed and kept: the unit it belongs to and its full list.</summary>
-public sealed record SavedDeckDto(string UnitId, string Name, string Colors, string? Format, IReadOnlyList<DeckCardDto> Cards, DateTime UpdatedAt);
-
-public sealed record SaveDeckRequest(string? Format, IReadOnlyList<DeckCardDto> Cards);
-
-/// <summary>
-/// A deck the user builds card by card: <paramref name="Colors"/> are picked on top of the cards' own, <paramref name="Cards"/> are the
-/// chosen cards (the engine adds the mana base), <paramref name="Pinned"/> names cards suggestions never cut.
-/// </summary>
-/// <summary>Format is the one the deck is built for ("standard", "modern", …); null or empty means no legality limit.</summary>
-public sealed record CustomDeckDto(Guid Id, string Name, string Colors, string? Format, IReadOnlyList<DeckCardDto> Cards, IReadOnlyList<string> Pinned, DateTime UpdatedAt);
-
-public sealed record SaveCustomDeckRequest(string Name, string? Colors, IReadOnlyList<DeckCardDto>? Cards, IReadOnlyList<string>? Pinned, string? Format = null);
-
-/// <summary>
-/// A deck list pasted from MTG Arena, Moxfield or Archidekt ("4 Opt (FDN) 512" lines) to keep as a deck of one's own.
-/// <paramref name="Name"/> names it when the list itself does not; <paramref name="Into"/> replaces the cards of that deck instead of keeping a new one.
-/// </summary>
-public sealed record ImportDeckRequest(string? Text, string? Name = null, Guid? Into = null);
-
-/// <summary>
-/// The deck the pasted list became, with what did not go into it: <paramref name="Sideboard"/> is the sideboard the list had
-/// (a deck of one's own has none) and <paramref name="Unmatched"/> the lines that name no card this app knows.
-/// </summary>
-public sealed record ImportDeckResponse(CustomDeckDto Deck, IReadOnlyList<DeckCardDto> Sideboard, IReadOnlyList<UnmatchedDto> Unmatched);
-
-/// <summary>
-/// The chosen cards of a deck built card by card, completed with a mana base (owned lands of its colors, then basics) → the deck,
-/// whose id is its unit ("custom-WB") for the guide and suggestions. Owned copies come from the source, as for the analysis.
+/// A deck list with what the source owns of it (cards not owned are the ones to craft), its curve, mana sources and checks; with
+/// <paramref name="Lands"/>, a mana base fills it to the land count first (<paramref name="LandCount"/>, or the curve's): the player's
+/// lands of its colors, then basics. <paramref name="Plan"/> gives the cards their roles.
 /// </summary>
 public sealed record CompleteDeckRequest(
     string? Text,
@@ -201,5 +166,6 @@ public sealed record CompleteDeckRequest(
     string? Colors,
     IReadOnlyList<DeckCardDto>? Cards,
     IReadOnlyList<Guid>? CollectionIds = null,
-    // False leaves the deck as the cards chosen: the player asks for a mana base when they want one.
-    bool? Lands = null);
+    bool? Lands = null,
+    int? LandCount = null,
+    DeckPlanDto? Plan = null);

@@ -1,25 +1,6 @@
-using DeckBuilder.Core.Archetypes;
-using DeckBuilder.Core.Model;
-
 namespace DeckBuilder.Core.Index;
 
-public sealed class TagInfo
-{
-    public int Id { get; set; }
-    public string Key { get; set; } = "";
-    public LocalizedText Name { get; set; } = new();
-    public string Category { get; set; } = "";
-}
-
-public sealed class RuleInfo
-{
-    public int Id { get; set; }
-    public int TagId { get; set; }
-    public string Key { get; set; } = "";
-    public string Summary { get; set; } = "";
-}
-
-/// <summary>Everything the engine needs besides the card columns: tag catalog, rules, archetypes and settings.</summary>
+/// <summary>What the card columns were built from and when, and the formats of the legality mask.</summary>
 public sealed class IndexMeta
 {
     public int Schema { get; set; } = IndexDocument.CurrentSchema;
@@ -27,11 +8,7 @@ public sealed class IndexMeta
     public string ScryfallUpdatedAt { get; set; } = "";
     public string BuiltAt { get; set; } = "";
     public int CardCount { get; set; }
-    public TagInfo[] Tags { get; set; } = [];
-    public RuleInfo[] Rules { get; set; } = [];
     public string[] Formats { get; set; } = [];
-    public ArchetypeDefinition[] Archetypes { get; set; } = [];
-    public EngineSettings Settings { get; set; } = new();
 }
 
 public sealed class IndexFileInfo

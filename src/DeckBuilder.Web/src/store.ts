@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { noDeckFilter, type DeckFilter } from './decks';
 import { readTheme, type Theme } from './theme';
-import type { AnalyzeResponse, CollectionSummary, CustomDeckDto, DeckDto, SavedDeckDto, StatusDto, UserInfo } from './types';
+import type { AnalyzeResponse, CollectionSummary, CustomDeckDto, DeckDto, IdeasDto, StatusDto, UserInfo } from './types';
 
 export type Lang = 'en' | 'pl';
 
@@ -20,6 +19,13 @@ export type Source =
 /** Which collections the decks are built from: every collection or a chosen subset. */
 export type Scope = 'all' | string[];
 
+/** A Claude question in progress that the Decks page shows: a build of a request, or the deck ideas. */
+export interface Pending {
+  jobId: string;
+  /** What was asked, in the player's words (a build), or empty (the ideas). */
+  label: string;
+}
+
 export interface AppState {
   status: StatusDto | null;
   ready: boolean;
@@ -35,24 +41,22 @@ export interface AppState {
   collections: CollectionSummary[] | null;
   scope: Scope;
   source: Source | null;
+  /** What the cards of the source matched; decks are built from the same source. */
   analysis: AnalyzeResponse | null;
   analyzing: boolean;
-  /** Unit id of a deck being built on demand. */
-  building: string | null;
   importError: string | null;
   importErrorDetail: string | null;
-  /** Decks built on demand, beyond the eager set of the analysis. */
-  decks: Record<string, DeckDto>;
-  /** Decks the signed-in user changed and kept, by unit id; null when anonymous or not loaded yet. */
-  saved: Record<string, SavedDeckDto> | null;
-  /** Saved decks as the server evaluated them against the current source, by unit id. */
-  savedDecks: Record<string, DeckDto>;
-  /** Decks the signed-in user builds card by card, by id; null when anonymous or not loaded yet. */
+  /** The decks the user keeps, by id: on the server when signed in, on this device otherwise; null until loaded. */
   custom: Record<string, CustomDeckDto> | null;
-  /** Those decks completed with a mana base against the current source, by id. */
+  /** Those decks as the server shows them against the current source, by id. */
   customDecks: Record<string, DeckDto>;
-  /** What the Decks page shows; kept for the session, so it is still set after opening a deck. */
-  deckFilter: DeckFilter;
+  /** A deck Claude is building now. */
+  designing: Pending | null;
+  designError: string | null;
+  /** The deck ideas of the current source, once asked for. */
+  ideas: IdeasDto | null;
+  ideasPending: Pending | null;
+  ideasError: string | null;
   toast: Toast | null;
 }
 
@@ -71,15 +75,15 @@ const initial: AppState = {
   source: null,
   analysis: null,
   analyzing: false,
-  building: null,
   importError: null,
   importErrorDetail: null,
-  decks: {},
-  saved: null,
-  savedDecks: {},
   custom: null,
   customDecks: {},
-  deckFilter: noDeckFilter,
+  designing: null,
+  designError: null,
+  ideas: null,
+  ideasPending: null,
+  ideasError: null,
   toast: null,
 };
 

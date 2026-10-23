@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
-import { addLandsToCustomDeck, deleteCustomDeck, ensureCustomDeck, saveCustomDeck, signIn, toast } from '../actions';
+import { addLandsToCustomDeck, deleteCustomDeck, ensureCustomDeck, saveCustomDeck, toast } from '../actions';
 import AddCardBox from '../components/AddCardBox';
 import CardDialog from '../components/CardDialog';
 import DeckImportSheet from '../components/DeckImportSheet';
@@ -10,20 +10,30 @@ import CraftList from '../components/CraftList';
 import FormatSelect from '../components/FormatSelect';
 import GuidePanel from '../components/GuidePanel';
 import { Icon } from '../components/Icons';
-import ImprovePanel from '../components/ImprovePanel';
 import ManaCost from '../components/ManaCost';
 import ManaCurveChart from '../components/ManaCurveChart';
+import PlanPanel from '../components/PlanPanel';
 import QuantityStepper from '../components/QuantityStepper';
+import SuggestPanel from '../components/SuggestPanel';
 import { Alert, Chip, Paper, Progress } from '../components/Ui';
 import { deckColors, type DeckColor } from '../decks';
 import { useT } from '../i18n';
 import { useAppState } from '../store';
-import type { CardHit, DeckCardDto, DeckDto, EntryDto } from '../types';
+import type { CardHit, DeckDto, EntryDto } from '../types';
 
-const tabs = ['cards', 'guide', 'improve'] as const;
+const tabs = ['cards', 'guide', 'suggest'] as const;
 type Tab = (typeof tabs)[number];
 
-/** A deck built card by card: the player adds cards, the engine adds the lands, Claude suggests what comes next. */
+/** What a card does in the deck: its reason from the plan, or its roles. */
+function noteOf(t: (key: string) => string, e: EntryDto | undefined): string {
+  if (!e) return '';
+  return e.why || e.roles.map((r) => t('role.' + r)).join(' · ');
+}
+
+/**
+ * A deck of the player's: built by Claude or card by card. Its plan and engine, its cards with what each one does, the guide to playing
+ * it, and Claude's next cards (Suggest) or swaps once it is full (Improve).
+ */
 export default function CustomDeckPage() {
   const { id = '' } = useParams();
   const s = useAppState();
@@ -58,19 +68,6 @@ export default function CustomDeckPage() {
     </button>
   );
 
-  if (!s.user) {
-    return (
-      <>
-        {back}
-        <Alert severity="info" className="mb-2">
-          {t('build.signin')}
-        </Alert>
-        <button type="button" className="btn btn-filled" onClick={() => void signIn(window.location.pathname)}>
-          {t('account.signin')}
-        </button>
-      </>
-    );
-  }
   if (s.custom === null) return <Progress />;
   if (!custom) {
     return (
@@ -167,16 +164,6 @@ export default function CustomDeckPage() {
     }
   }
 
-  /** Keeps the list Improve made: its spells, and the lands the player chose; the engine redoes the rest of the mana base. */
-  async function applyList(cards: DeckCardDto[]): Promise<() => void> {
-    const previous = { cards: custom!.cards, pinned: custom!.pinned };
-    const lands = chosen.filter((c) => isLand(deck, c.name));
-    const spells = cards.filter((c) => !isLand(deck, c.name) && !isBasic(c.name));
-    const saved = await saveCustomDeck(id, { cards: [...spells, ...lands.filter((l) => !spells.some((c) => c.name === l.name))] });
-    if (!saved) throw new Error(t('deck.notfound'));
-    return () => void saveCustomDeck(id, previous);
-  }
-
   const entries = deck ? [...deck.creatures, ...deck.spells] : [];
   const entryOf = (cardName: string) => entries.find((e) => e.name === cardName) ?? deck?.lands.find((e) => e.name === cardName);
 
@@ -230,10 +217,7 @@ export default function CustomDeckPage() {
       </div>
       {deck && (
         <div className="wrap gap-1 mb-3">
-          <Chip color="primary">
-            {t('decks.synergy')} {Math.round(deck.synergy)}
-          </Chip>
-          <Chip color="secondary">{t('deck.links', deck.linksPerCard.toFixed(1))}</Chip>
+          {custom.plan?.pace && <Chip color="primary">{t('guide.pace.' + custom.plan.pace)}</Chip>}
           <Chip outlined>{t('build.count', deck.totalCards)}</Chip>
           <Chip outlined>
             {deck.landCount} {t('decks.lands')}
@@ -248,19 +232,18 @@ export default function CustomDeckPage() {
       <div className="tabs mb-3" role="tablist">
         {tabs.map((x) => (
           <button key={x} type="button" role="tab" aria-selected={tab === x} className="tab" onClick={() => setTab(x)}>
-            {t(x === 'improve' ? 'build.tab.suggest' : 'deck.tab.' + x)}
+            {t(x === 'suggest' ? (deck && deck.totalCards >= 60 ? 'deck.tab.improve' : 'build.tab.suggest') : 'deck.tab.' + x)}
           </button>
         ))}
       </div>
 
       {tab !== 'cards' && spellCopies === 0 && <Alert severity="info">{t('build.first')}</Alert>}
-      {tab === 'guide' && deck && spellCopies > 0 && <GuidePanel deck={deck} onOpenCard={(n) => setOpen(entryOf(n) ?? null)} format={custom.format ?? s.format} />}
-      {tab === 'improve' && deck && spellCopies > 0 && (
-        <ImprovePanel key={id} deck={deck} onOpenEntry={setOpen} building={{ pinned: custom.pinned, format: custom.format ?? s.format, apply: applyList }} />
-      )}
+      {tab === 'guide' && deck && spellCopies > 0 && <GuidePanel deck={deck} plan={custom.plan ?? null} onOpenCard={(n) => setOpen(entryOf(n) ?? null)} format={custom.format ?? s.format} />}
+      {tab === 'suggest' && deck && spellCopies > 0 && <SuggestPanel key={id} custom={custom} deck={deck} onOpenEntry={setOpen} />}
 
       {tab === 'cards' && (
         <>
+          {custom.plan && <PlanPanel plan={custom.plan} deck={deck} />}
           <Paper>
             <AddCardBox onAdd={add} placeholder={t('build.search')} have={(hit) => chosen.find((c) => c.name === hit.name)?.copies} format={custom.format ?? s.format} />
             {chosen.length === 0 && <p className="muted small mt-2">{t('build.empty')}</p>}
@@ -273,7 +256,7 @@ export default function CustomDeckPage() {
           </Paper>
 
           {deck?.warnings
-            .filter((w) => w.kind !== 'wrongsize')
+            .filter((w) => w.kind !== 'size')
             .map((w, i) => (
               <Alert key={i} severity="warning" className="mb-2">
                 {w.text}
@@ -282,7 +265,7 @@ export default function CustomDeckPage() {
           {deck && deck.totalCards < 60 && spellCopies > 0 && (
             <Alert severity="info" className="mb-2">
               {t('build.short', 60 - deck.totalCards)}{' '}
-              <button type="button" className="link-btn" onClick={() => setTab('improve')}>
+              <button type="button" className="link-btn" onClick={() => setTab('suggest')}>
                 {t('build.suggest')}
               </button>
             </Alert>
@@ -310,7 +293,7 @@ export default function CustomDeckPage() {
                           <span className="card-name">
                             {c.name} {e && <ManaCost cost={e.manaCost} />}
                           </span>
-                          <span className="card-sub">{e?.reason ?? ''}</span>
+                          <span className="card-sub">{noteOf(t, e)}</span>
                         </span>
                       </button>
                       <button
@@ -347,7 +330,7 @@ export default function CustomDeckPage() {
                   {e.image ? <img className="card-thumb" src={e.image} alt="" loading="lazy" decoding="async" crossOrigin="anonymous" /> : <span className="card-thumb placeholder" />}
                   <span className="card-main">
                     <span className="card-name">{e.name}</span>
-                    <span className="card-sub">{e.reason}</span>
+                    <span className="card-sub">{noteOf(t, e)}</span>
                   </span>
                   <span className="card-copies">×{e.copies}</span>
                 </button>
@@ -365,7 +348,19 @@ export default function CustomDeckPage() {
           {deck && spellCopies > 0 && (
             <Paper>
               <h2 className="subtitle">{t('deck.curve')}</h2>
-              <ManaCurveChart curve={deck.curve} target={deck.curveTarget} />
+              <ManaCurveChart curve={deck.curve} />
+              {deck.landCount > 0 && deck.sources.length > 0 && (
+                <>
+                  <h2 className="subtitle mt-3">{t('deck.sources')}</h2>
+                  <div className="wrap gap-2 mt-1">
+                    {deck.sources.map((src) => (
+                      <Chip key={src.color} outlined>
+                        <span className={`pip pip-${src.color.toLowerCase()}`} /> {src.count}
+                      </Chip>
+                    ))}
+                  </div>
+                </>
+              )}
               <h2 className="subtitle mt-3 mb-2">{t('deck.export')}</h2>
               <div className="wrap gap-2">
                 <button type="button" className="btn btn-outlined" onClick={() => setTextMode(true)}>
@@ -421,11 +416,7 @@ export default function CustomDeckPage() {
   );
 }
 
-/** Whether the completed deck lists the card among its lands. */
+/** Whether the deck lists the card among its lands. */
 function isLand(deck: DeckDto | null, name: string): boolean {
   return !!deck && (deck.lands.some((e) => e.name === name) || deck.basics.some((b) => b.name === name));
-}
-
-function isBasic(name: string): boolean {
-  return ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes'].includes(name);
 }

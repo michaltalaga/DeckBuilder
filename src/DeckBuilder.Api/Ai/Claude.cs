@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using DeckBuilder.DataBuild.Rating;
+using DeckBuilder.Core.Claude;
 
 namespace DeckBuilder.Api.Ai;
 
@@ -49,7 +49,7 @@ public sealed class ClaudeCliClient : IClaude
         _slots = new SemaphoreSlim(Math.Max(1, _options.MaxConcurrent));
         _executable = _options.Enabled ? ClaudeCli.Find(_options.Command) : null;
         if (_options.Enabled && _executable is null)
-            _logger.LogWarning("Claude CLI '{Command}' not found: the guide and the review of improvements are off", _options.Command);
+            _logger.LogWarning("Claude CLI '{Command}' not found: building decks and the guide are off", _options.Command);
     }
 
     public bool Available => _executable is not null;

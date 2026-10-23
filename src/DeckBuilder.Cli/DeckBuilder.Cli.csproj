@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\DeckBuilder.Core\DeckBuilder.Core.csproj" />
     <ProjectReference Include="..\DeckBuilder.DataBuild\DeckBuilder.DataBuild.csproj" />
+    <ProjectReference Include="..\DeckBuilder.ArenaReader\DeckBuilder.ArenaReader.csproj" />
   </ItemGroup>
 
   <ItemGroup>

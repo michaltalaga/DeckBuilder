@@ -8,8 +8,8 @@ namespace DeckBuilder.DataBuild.Build;
 /// <summary>Serializes processed cards into the versioned static index folder and writes the manifest.</summary>
 public static class IndexWriter
 {
-    /// <summary>The card columns; rating columns (one fit column per <paramref name="fitKeys"/> entry) only when some card is rated.</summary>
-    public static IndexDocument ToDocument(IReadOnlyList<ProcessedCard> cards, IReadOnlyList<string>? fitKeys = null)
+    /// <summary>The card columns.</summary>
+    public static IndexDocument ToDocument(IReadOnlyList<ProcessedCard> cards)
     {
         var n = cards.Count;
         var doc = new IndexDocument
@@ -33,12 +33,10 @@ public static class IndexWriter
             Number = new string[n],
             Layout = new int[n],
             FaceOff = new int[n + 1],
-            TagOff = new int[n + 1],
         };
         var faceName = new List<string>();
         var faceCost = new List<string>();
         var faceType = new List<string>();
-        var tagVal = new List<int>();
         for (var i = 0; i < n; i++)
         {
             var c = cards[i];
@@ -69,37 +67,16 @@ public static class IndexWriter
                     faceType.Add(f.TypeLine);
                 }
             }
-            doc.TagOff[i] = tagVal.Count;
-            foreach (var t in c.Tags.OrderBy(t => t.TagId))
-                tagVal.Add(IndexDocument.EncodeTag(t.TagId, t.RuleId, (int)t.Sources));
         }
         doc.FaceOff[n] = faceName.Count;
-        doc.TagOff[n] = tagVal.Count;
         doc.FaceName = faceName.ToArray();
         doc.FaceCost = faceCost.ToArray();
         doc.FaceType = faceType.ToArray();
-        doc.TagVal = tagVal.ToArray();
 
         if (cards.Any(c => c.ArenaRarity >= 0))
         {
             doc.ArenaRarity = new int[n];
             for (var i = 0; i < n; i++) doc.ArenaRarity[i] = cards[i].ArenaRarity;
-        }
-
-        if (cards.Any(c => c.Rating >= 0))
-        {
-            fitKeys ??= [];
-            var stride = fitKeys.Count;
-            doc.Rating = new int[n];
-            doc.FitKeys = fitKeys.ToArray();
-            doc.Fit = new int[n * stride];
-            for (var i = 0; i < n; i++)
-            {
-                var c = cards[i];
-                doc.Rating[i] = c.Rating;
-                for (var a = 0; a < stride; a++)
-                    doc.Fit[i * stride + a] = c.Rating >= 0 && c.Fit is { } fit && fit.TryGetValue(fitKeys[a], out var v) ? v : -1;
-            }
         }
         return doc;
     }
@@ -168,8 +145,7 @@ public static class IndexWriter
     /// <summary>Writes cards.bin.gz, meta.json, printing-ids.bin, arena-ids.bin and texts.json.gz under a content-hashed version folder, then manifest.json with the set codes.</summary>
     public static async Task<WrittenIndex> WriteAsync(string outDir, IReadOnlyList<ProcessedCard> cards, IReadOnlyCollection<string> sets, ArenaIdMap arenaIds, IndexMeta meta, bool keepOld, CancellationToken ct)
     {
-        // Ratings carry a fit for the plans only; themes are judged by rating and membership.
-        var doc = ToDocument(cards, meta.Archetypes.Where(a => a.Theme is null).Select(a => a.Id).ToArray());
+        var doc = ToDocument(cards);
         var blob = PrintingIdBlob(cards);
         var arenaBlob = arenaIds.ToBytes();
         var textsJson = Texts(cards).ToJson();

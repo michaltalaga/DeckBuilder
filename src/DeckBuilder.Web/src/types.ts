@@ -7,7 +7,7 @@ export interface StatusDto {
   scryfallUpdatedAt: string;
   cardCount: number;
   providers: string[];
-  /** Whether Claude (the Claude Code CLI) is set up on the server: the guide and the review of improvements. */
+  /** Whether Claude (the Claude Code CLI) is set up on the server: building, suggesting and the guide. */
   ai?: boolean;
 }
 
@@ -22,18 +22,7 @@ export interface UserInfo {
 export interface AnalyzeRequest {
   text?: string | null;
   provider?: string | null;
-  format?: string | null;
   lang?: string | null;
-  eager?: number | null;
-  collectionIds?: string[] | null;
-}
-
-export interface BuildRequest {
-  text?: string | null;
-  provider?: string | null;
-  format?: string | null;
-  lang?: string | null;
-  unitId: string;
   collectionIds?: string[] | null;
 }
 
@@ -73,51 +62,21 @@ export interface ReportDto {
   excluded: ExcludedDto[];
 }
 
-export interface ComponentsDto {
-  engine: number;
-  payoff: number;
-  fuel: number;
-  support: number;
-  depth: number;
-  mana: number;
-}
-
-export interface RankedUnitDto {
-  id: string;
-  archetypeId: string;
-  name: string;
-  description: string;
-  colors: string;
-  score: number;
-  passesGate: boolean;
-  failures: string[];
-  components: ComponentsDto;
-  /** What a buildable deck is built from, e.g. "19 Vampires · 5 payoffs · also Lifegain"; empty otherwise. */
-  summary: string;
-  /** Names of a buildable deck's nonbasic cards; null otherwise. */
-  cards: string[] | null;
-}
-
 export interface WarningDto {
   kind: string;
   text: string;
 }
 
-export interface TagDto {
-  name: string;
-  provenance: string;
-}
-
+/** One card of a deck: its copies and the ones owned (the rest are crafted), its roles in the deck and why it is there. */
 export interface EntryDto {
   name: string;
   copies: number;
   owned: number;
   manaCost: string;
   typeLine: string;
-  role: string;
-  reason: string;
-  picks: string[];
-  tags: TagDto[];
+  /** engine, threat, interaction, early, card-advantage, ramp, protection; from the deck's plan. */
+  roles: string[];
+  why: string;
   image?: string | null;
   imageLarge?: string | null;
   imageBack?: string | null;
@@ -136,12 +95,6 @@ export interface SourceDto {
   count: number;
 }
 
-export interface QuotaDto {
-  label: string;
-  have: number;
-  min: number;
-}
-
 export interface ExportDto {
   moxfield: string;
   archidekt: string;
@@ -149,42 +102,30 @@ export interface ExportDto {
   arena: string;
 }
 
+/** A deck list as the app sees it: cards grouped, the curve of its spells (0-5+), sources per color, role counts and checks. */
 export interface DeckDto {
-  id: string;
-  name: string;
-  description: string;
   colors: string;
-  feasibility: number;
-  coherence: number;
-  /** 0-100: how much the cards work together; the ranking order. */
-  synergy: number;
-  /** Average number of other cards in the deck each nonland card works with. */
-  linksPerCard: number;
-  summary: string;
   totalCards: number;
   landCount: number;
   averageMv: number;
-  highlights: string[];
+  interaction: number;
+  early: number;
   warnings: WarningDto[];
-  components: ComponentsDto;
   creatures: EntryDto[];
   spells: EntryDto[];
   lands: EntryDto[];
   basics: BasicDto[];
   curve: number[];
-  curveTarget: number[];
   sources: SourceDto[];
-  quotas: QuotaDto[];
   export: ExportDto;
 }
 
+/** What the cards of the source matched. */
 export interface AnalyzeResponse {
   indexVersion: string;
   lang: string;
   parsed: ParsedInfo;
   report: ReportDto;
-  ranked: RankedUnitDto[];
-  decks: Record<string, DeckDto>;
   error?: string | null;
 }
 
@@ -283,7 +224,7 @@ export interface FindCardsResult {
   cards: OwnedCard[];
 }
 
-// One deck as a card list: changed and saved decks, the guide and improvements (DeckToolsContracts.cs).
+// Decks built and changed by Claude, the guide, and the decks a user keeps (DeckToolsContracts.cs).
 
 /** Copies of one card of a deck list, by exact card name; basic lands are listed like any card. */
 export interface DeckCardDto {
@@ -298,37 +239,6 @@ export interface DeckSource {
   collectionIds?: string[] | null;
 }
 
-export interface EvaluateRequest extends DeckSource {
-  format?: string | null;
-  lang?: string | null;
-  unitId: string;
-  cards: DeckCardDto[];
-}
-
-export interface ResolveDeckRequest extends EvaluateRequest {
-  additions: DeckCardDto[];
-  keep?: string[] | null;
-}
-
-/** Suggested cards to size again for the deck as it is now, each on its own, within the wildcards left. */
-export interface SwapsRequest extends EvaluateRequest {
-  additions: { id: string; name: string; copies: number }[];
-  budget: WildcardsDto;
-  keep?: string[] | null;
-}
-
-/** The suggested cards that can still come in (same ids), each with the copies it replaces. */
-export interface SwapsResponse {
-  additions: AdditionDto[];
-}
-
-export interface DeckStatsDto {
-  synergy: number;
-  linksPerCard: number;
-  averageMv: number;
-  totalCards: number;
-}
-
 export interface WildcardsDto {
   common: number;
   uncommon: number;
@@ -336,21 +246,151 @@ export interface WildcardsDto {
   mythic: number;
 }
 
-export interface ResolveDeckResponse {
-  cards: DeckCardDto[];
-  cuts: DeckCardDto[];
-  stats: DeckStatsDto;
-  crafts: WildcardsDto;
+/** What the server says about a Claude answer: ready, running (poll the job), none cached, or why it cannot be written. */
+export type AiStatus = 'ready' | 'running' | 'none' | 'signin' | 'unavailable' | 'limit' | 'failed';
+
+/** A package of a deck's engine: the cards that make something happen and the ones that pay it off, by name. */
+export interface EnginePackageDto {
+  name: string;
+  enablers: string[];
+  payoffs: string[];
+  how: string;
 }
 
-/** What the server says about a Claude answer: ready, running (poll the job), none cached, or why it cannot be written. */
-export type AiStatus = 'ready' | 'running' | 'none' | 'signin' | 'unavailable' | 'limit' | 'off' | 'failed';
+export interface CardNoteDto {
+  name: string;
+  roles: string[];
+  why: string;
+}
+
+/** Claude's plan for a deck, kept with it: every later suggestion starts from it. */
+export interface DeckPlanDto {
+  name: string;
+  /** aggro, midrange, control or combo */
+  pace: string;
+  plan: string;
+  engine: EnginePackageDto[];
+  lands: number;
+  notes: CardNoteDto[];
+}
+
+export interface BuildDeckRequest extends DeckSource {
+  request?: string | null;
+  format?: string | null;
+  /** WUBRG letters; empty lets Claude choose. */
+  colors?: string | null;
+  budget?: WildcardsDto | null;
+  lang?: string | null;
+  refresh?: boolean;
+}
+
+export interface CardRefDto {
+  name: string;
+  manaCost: string;
+  typeLine: string;
+  image?: string | null;
+  imageLarge?: string | null;
+  imageBack?: string | null;
+}
+
+/** One change: copies of a card brought in (some crafted) in place of the copies taken out (none while the deck has free slots). */
+export interface ChangeDto {
+  card: CardRefDto;
+  copies: number;
+  owned: number;
+  craft: number;
+  rarity: string;
+  out: DeckCardDto[];
+  roles: string[];
+  why: string;
+}
+
+/** The deck Claude built: its 60 cards and plan, the crafting swaps made, and what the app fixed. */
+export interface DesignDto {
+  name: string;
+  colors: string;
+  format?: string | null;
+  cards: DeckCardDto[];
+  plan: DeckPlanDto;
+  crafted: ChangeDto[];
+  revised: boolean;
+  fixes: string[];
+  dropped: string[];
+  createdAt: string;
+}
+
+export interface DesignResponse {
+  status: AiStatus;
+  design?: DesignDto | null;
+  jobId?: string | null;
+  error?: string | null;
+}
+
+export interface SuggestRequest extends DeckSource {
+  format?: string | null;
+  lang?: string | null;
+  colors?: string | null;
+  cards: DeckCardDto[];
+  pinned?: string[] | null;
+  plan?: DeckPlanDto | null;
+  budget?: WildcardsDto | null;
+  maxCopies: number;
+  request?: string | null;
+  refresh?: boolean;
+}
+
+/** The changes in Claude's order, every one checked, and the deck's plan as it will be after them. */
+export interface ChangesDto {
+  plan: DeckPlanDto;
+  colors: string;
+  changes: ChangeDto[];
+  /** Slots the deck had free. */
+  free: number;
+  dropped: string[];
+  createdAt: string;
+}
+
+export interface ChangesResponse {
+  status: AiStatus;
+  changes?: ChangesDto | null;
+  jobId?: string | null;
+  error?: string | null;
+}
+
+export interface IdeasRequest extends DeckSource {
+  format?: string | null;
+  colors?: string | null;
+  lang?: string | null;
+  refresh?: boolean;
+}
+
+/** A deck the collection supports: picking it builds the request in its colors. */
+export interface DeckIdeaDto {
+  name: string;
+  colors: string;
+  pace: string;
+  pitch: string;
+  keyCards: string[];
+  request: string;
+}
+
+export interface IdeasDto {
+  ideas: DeckIdeaDto[];
+  createdAt: string;
+}
+
+export interface IdeasResponse {
+  status: AiStatus;
+  ideas?: IdeasDto | null;
+  jobId?: string | null;
+  error?: string | null;
+}
 
 export interface GuideRequest {
   format?: string | null;
   lang?: string | null;
-  unitId: string;
   cards: DeckCardDto[];
+  plan?: DeckPlanDto | null;
   cachedOnly?: boolean;
   refresh?: boolean;
 }
@@ -376,93 +416,17 @@ export interface GuideResponse {
   error?: string | null;
 }
 
-export interface ImproveRequest extends DeckSource {
-  format?: string | null;
-  lang?: string | null;
-  unitId: string;
-  cards: DeckCardDto[];
-  budget: WildcardsDto;
-  maxChanges: number;
-  review?: boolean;
-  /** Cards never to cut (a built deck's pinned cards). */
-  keep?: string[] | null;
-}
-
-export interface CardRefDto {
-  name: string;
-  manaCost: string;
-  typeLine: string;
-  image?: string | null;
-  imageLarge?: string | null;
-  imageBack?: string | null;
-}
-
-export interface AdditionDto {
-  id: string;
-  /** synergy | mana */
-  kind: string;
-  card: CardRefDto;
-  copies: number;
-  owned: number;
-  craft: number;
-  rarity: string;
-  links: number;
-  synergyGain: number;
-  sourceGain: number;
-  tapped: boolean;
-  reason: string;
-  /** What the engine cuts for this addition made on its own. */
-  cuts: DeckCardDto[];
-}
-
-export interface ReviewPickDto {
-  addition: AdditionDto;
-  why: string;
-}
-
-export interface ReviewDto {
-  summary: string;
-  picks: ReviewPickDto[];
-  /** Deck cards Claude asked never to cut. */
-  keep: string[];
-  flags: ReviewPickDto[];
-  createdAt: string;
-  /** Cards Claude named that cannot go into the deck at all (unknown, other colors, not legal, not on Arena and over budget). */
-  dropped?: string[] | null;
-  /** Cards Claude named that did not fit with its picks (budget, card count), as they could come in alone. */
-  others?: ReviewPickDto[] | null;
-}
-
-export interface ImproveResponse {
-  synergy: number;
-  /** Each addition as it could be made on its own. */
-  additions: AdditionDto[];
-  /** The engine's choice: menu additions (same ids) as they fit together, some with fewer copies. */
-  plan: AdditionDto[];
-  reviewStatus: AiStatus;
-  review?: ReviewDto | null;
-  jobId?: string | null;
-  error?: string | null;
-}
-
 export interface AiJobDto {
   status: 'running' | 'done' | 'failed';
   kind: string;
   guide?: GuideDto | null;
-  review?: ReviewDto | null;
+  design?: DesignDto | null;
+  changes?: ChangesDto | null;
+  ideas?: IdeasDto | null;
   error?: string | null;
 }
 
-export interface SavedDeckDto {
-  unitId: string;
-  name: string;
-  colors: string;
-  format?: string | null;
-  cards: DeckCardDto[];
-  updatedAt: string;
-}
-
-/** A deck the user builds card by card: picked colors on top of the cards' own, the chosen cards, the pinned ones. */
+/** A deck the user keeps: picked colors on top of the cards' own, its cards (lands too), the pinned ones, and Claude's plan for it. */
 export interface CustomDeckDto {
   id: string;
   name: string;
@@ -472,6 +436,7 @@ export interface CustomDeckDto {
   cards: DeckCardDto[];
   pinned: string[];
   updatedAt: string;
+  plan?: DeckPlanDto | null;
 }
 
 export interface SaveCustomDeckRequest {
@@ -480,11 +445,13 @@ export interface SaveCustomDeckRequest {
   format?: string | null;
   cards?: DeckCardDto[] | null;
   pinned?: string[] | null;
+  plan?: DeckPlanDto | null;
 }
 
-/** What a pasted deck list became: the deck, the sideboard left out of it, and the lines that name no card. */
-export interface ImportDeckResponse {
-  deck: CustomDeckDto;
+/** A pasted deck list read: its cards, the sideboard set apart, its name if it has one, and the lines that name no card. */
+export interface ParsedDeckDto {
+  name?: string | null;
+  cards: DeckCardDto[];
   sideboard: DeckCardDto[];
   unmatched: UnmatchedDto[];
 }
@@ -496,4 +463,7 @@ export interface CompleteDeckRequest extends DeckSource {
   cards?: DeckCardDto[] | null;
   /** False keeps the deck to the cards chosen; the mana base is added when the player asks for it. */
   lands?: boolean | null;
+  /** The lands the mana base fills the deck to; the plan's, or the curve's, when absent. */
+  landCount?: number | null;
+  plan?: DeckPlanDto | null;
 }

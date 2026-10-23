@@ -18,8 +18,6 @@ public enum CardType
     Snow = 2048,
     /// <summary>Transform, modal double-faced or reversible cards: an image exists for the back face.</summary>
     HasBackFace = 4096,
-    /// <summary>Changeling: counts as every creature type for subtype selectors.</summary>
-    Changeling = 8192,
 }
 
 public enum Layout
@@ -84,21 +82,6 @@ public static class TypeLineParser
             };
         }
         return result;
-    }
-
-    /// <summary>Subtypes of one or more faces ("A // B" type lines are unioned), in original casing.</summary>
-    public static string[] ParseSubtypes(string? typeLine)
-    {
-        if (string.IsNullOrEmpty(typeLine)) return [];
-        var result = new List<string>();
-        foreach (var face in typeLine.Split("//", StringSplitOptions.RemoveEmptyEntries))
-        {
-            var idx = face.IndexOf(EmDash);
-            if (idx < 0) continue;
-            foreach (var token in face[(idx + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                if (!result.Contains(token, StringComparer.Ordinal)) result.Add(token);
-        }
-        return result.ToArray();
     }
 
     private static string SplitLeft(string typeLine)

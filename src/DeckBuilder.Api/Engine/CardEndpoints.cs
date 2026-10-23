@@ -21,15 +21,6 @@ public static class CardEndpoints
             providers.Enabled,
             claude.Available)));
 
-        // Tags, rules, archetypes and engine settings: small, cached by version.
-        app.MapGet("/api/meta", (IndexHost host, HttpContext context) =>
-        {
-            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
-            context.Response.Headers.CacheControl = "public, max-age=3600";
-            context.Response.Headers.ETag = $"\"{host.Manifest!.Version}\"";
-            return Results.Json(host.Index!.Meta, IndexJsonContext.Default.IndexMeta);
-        });
-
         // The lookup: export rows in, the matching cards (as an index slice) and the match report out.
         app.MapPost("/api/cards/resolve", (ResolveRequest request, IndexHost host) =>
         {

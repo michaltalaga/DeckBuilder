@@ -19,9 +19,6 @@ public class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public string IndexDir => Path.Combine(_root, "index");
 
-    /// <summary>Theme thresholds of the fixture index; null keeps config/themes.yaml (a dozen cards then make no theme).</summary>
-    protected virtual DeckBuilder.DataBuild.Config.ThemeSettings? Themes => null;
-
     /// <summary>Services a derived fixture replaces (a fake Claude).</summary>
     protected virtual void ConfigureTestServices(IServiceCollection services)
     {
@@ -34,14 +31,11 @@ public class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         {
             OutDir = IndexDir,
             CacheDir = Path.Combine(_root, "cache"),
-            ConfigDir = FindConfig(),
             LocalBulkFiles = new Dictionary<string, string>
             {
                 ["default_cards"] = Path.Combine(fixtures, "mini-default-cards.jsonl"),
-                ["oracle_tags"] = Path.Combine(fixtures, "mini-oracle-tags.jsonl"),
             },
             ScryfallUpdatedAt = "2026-09-15T00:00:00Z",
-            Themes = Themes,
         }, TextWriter.Null).RunAsync(CancellationToken.None);
     }
 
@@ -78,8 +72,6 @@ public class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.ConfigureTestServices(ConfigureTestServices);
     }
 
-    private static string FindConfig() => FindUp("config", "tags.yaml");
-
     private static string FindFixtures()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -90,18 +82,6 @@ public class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             dir = dir.Parent;
         }
         throw new DirectoryNotFoundException("fixtures not found above " + AppContext.BaseDirectory);
-    }
-
-    private static string FindUp(string folder, string marker)
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var candidate = Path.Combine(dir.FullName, folder);
-            if (File.Exists(Path.Combine(candidate, marker))) return candidate;
-            dir = dir.Parent;
-        }
-        throw new DirectoryNotFoundException($"{folder} not found above {AppContext.BaseDirectory}");
     }
 }
 
@@ -123,19 +103,6 @@ public class CardEndpointTests : IClassFixture<IndexedApiFactory>
         Assert.True(status.IndexReady, status.IndexError);
         Assert.Equal(12, status.CardCount);
         Assert.NotEmpty(status.IndexVersion);
-    }
-
-    [Fact]
-    public async Task MetaCarriesTheRules()
-    {
-        using var client = _factory.CreateClient();
-        using var response = await client.GetAsync("/api/meta");
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("max-age", response.Headers.CacheControl?.ToString());
-        var meta = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.IndexMeta);
-        Assert.NotNull(meta);
-        Assert.All(meta.Archetypes, a => Assert.NotNull(a.Theme));
-        Assert.True(meta.Tags.Length >= 25);
     }
 
     [Fact]
@@ -164,7 +131,7 @@ public class CardEndpointTests : IClassFixture<IndexedApiFactory>
         // Plains (the only basic in the fixture) + Lightning Bolt + Fire // Ice + Doom Blade.
         Assert.Equal(4, resolved.Cards.Count);
         Assert.Equal(4, resolved.PrintingIds.Length);
-        var index = CardIndex.Build(resolved.Cards, (await client.GetFromJsonAsync("/api/meta", ContractsJsonContext.Default.IndexMeta))!);
+        var index = CardIndex.Build(resolved.Cards, new IndexMeta { Version = resolved.IndexVersion });
         index.SetPrintingIds(resolved.PrintingIds);
         Assert.Single(index.Basics);
 
@@ -246,7 +213,5 @@ public class NoIndexTests
         Assert.NotNull(status);
         // The plain factory does not configure Index:Path; whether an index is found depends on the dev folders next to the repo.
         if (!status.IndexReady) Assert.Contains("data build", status.IndexError);
-        using var meta = await client.GetAsync("/api/meta");
-        Assert.True(meta.StatusCode is HttpStatusCode.OK or HttpStatusCode.ServiceUnavailable);
     }
 }

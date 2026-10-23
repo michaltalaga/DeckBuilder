@@ -58,7 +58,7 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         Assert.Equal(HttpStatusCode.Unauthorized, find.StatusCode);
 
         using var analyze = await client.SendAsync(Json(HttpMethod.Post, "/api/decks/analyze",
-            new AnalyzeRequest(null, null, null, "en", 0, [Guid.NewGuid()]), ContractsJsonContext.Default.AnalyzeRequest));
+            new AnalyzeRequest(null, null, "en", [Guid.NewGuid()]), ContractsJsonContext.Default.AnalyzeRequest));
         Assert.Equal(HttpStatusCode.Unauthorized, analyze.StatusCode);
     }
 
@@ -216,7 +216,7 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         await ImportAsync(client, deck.Id, "3 Lightning Bolt\n");
 
         using var response = await client.SendAsync(Json(HttpMethod.Post, "/api/decks/analyze",
-            new AnalyzeRequest(null, null, null, "en", 0, [binder.Id, deck.Id]), ContractsJsonContext.Default.AnalyzeRequest));
+            new AnalyzeRequest(null, null, "en", [binder.Id, deck.Id]), ContractsJsonContext.Default.AnalyzeRequest));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var result = (await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.AnalyzeResponse))!;
         Assert.Null(result.Error);
@@ -225,14 +225,14 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         Assert.Equal(6, result.Report.MatchedCopies);
 
         using var onlyDeck = await client.SendAsync(Json(HttpMethod.Post, "/api/decks/analyze",
-            new AnalyzeRequest(null, null, null, "en", 0, [deck.Id]), ContractsJsonContext.Default.AnalyzeRequest));
+            new AnalyzeRequest(null, null, "en", [deck.Id]), ContractsJsonContext.Default.AnalyzeRequest));
         var deckOnly = (await onlyDeck.Content.ReadFromJsonAsync(ContractsJsonContext.Default.AnalyzeResponse))!;
         Assert.Equal(3, deckOnly.Report.MatchedCopies);
 
         // An empty selection is reported like an empty paste.
         var empty = await CreateAsync(client, "Empty");
         using var none = await client.SendAsync(Json(HttpMethod.Post, "/api/decks/analyze",
-            new AnalyzeRequest(null, null, null, "en", 0, [empty.Id]), ContractsJsonContext.Default.AnalyzeRequest));
+            new AnalyzeRequest(null, null, "en", [empty.Id]), ContractsJsonContext.Default.AnalyzeRequest));
         var emptyResult = (await none.Content.ReadFromJsonAsync(ContractsJsonContext.Default.AnalyzeResponse))!;
         Assert.Equal("empty", emptyResult.Error);
     }

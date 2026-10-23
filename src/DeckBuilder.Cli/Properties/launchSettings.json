@@ -6,10 +6,10 @@
       "workingDirectory": "$(SolutionDir)",
       "commandLineArgs": "data build --out artifacts/data --cache .cache/scryfall"
     },
-    "suggest sample": {
+    "build sample": {
       "commandName": "Project",
       "workingDirectory": "$(SolutionDir)",
-      "commandLineArgs": "suggest src/DeckBuilder.Web/wwwroot/sample/collection-sample.csv --data artifacts/data --out artifacts/out"
+      "commandLineArgs": "build \"aggro\" --collection src/DeckBuilder.Web/public/sample/collection-sample.csv --data artifacts/data"
     },
     "card": {
       "commandName": "Project",

@@ -3,33 +3,29 @@ import type {
   AnalyzeRequest,
   AnalyzeResponse,
   ArenaCollectionResponse,
-  BuildRequest,
+  BuildDeckRequest,
   CardChangeResult,
   CardSearchResult,
+  ChangesResponse,
   CollectionDetail,
   CollectionSummary,
   CompleteDeckRequest,
   CustomDeckDto,
-  DeckCardDto,
   DeckDto,
-  EvaluateRequest,
+  DesignResponse,
   FindCardsResult,
   GuideRequest,
   GuideResponse,
-  ImportDeckResponse,
+  IdeasRequest,
+  IdeasResponse,
   ImportMode,
   ImportResult,
-  ImproveRequest,
-  ImproveResponse,
   MoveCardResult,
   OwnedCard,
-  ResolveDeckRequest,
-  ResolveDeckResponse,
+  ParsedDeckDto,
   SaveCustomDeckRequest,
-  SavedDeckDto,
   StatusDto,
-  SwapsRequest,
-  SwapsResponse,
+  SuggestRequest,
   UserInfo,
 } from './types';
 
@@ -91,43 +87,29 @@ export async function getMe(): Promise<UserInfo | null> {
   }
 }
 
+/** What the cards of the source match: the report the collection page shows; decks are built from the same source. */
 export function analyze(request: AnalyzeRequest): Promise<AnalyzeResponse> {
   return send<AnalyzeResponse>('POST', '/api/decks/analyze', request);
 }
 
-/** Null when the deck cannot be built (the unit is unknown or fails its gate). */
-export async function buildDeck(request: BuildRequest): Promise<DeckDto | null> {
-  try {
-    return await send<DeckDto>('POST', '/api/decks/build', request);
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) return null;
-    throw e;
-  }
+/** Build: Claude designs a deck from the cards of the source; cached, being built (poll the job) or why Claude cannot be asked. */
+export function buildDeck(request: BuildDeckRequest): Promise<DesignResponse> {
+  return send<DesignResponse>('POST', '/api/decks/build', request);
 }
 
-/** The deck of an explicit card list (a changed or saved deck), with owned copies from the source. */
-export function evaluateDeck(request: EvaluateRequest): Promise<DeckDto> {
-  return send<DeckDto>('POST', '/api/decks/evaluate', request);
+/** Suggest and Improve: the next cards for a deck so far, or swaps for a full one. */
+export function suggestCards(request: SuggestRequest): Promise<ChangesResponse> {
+  return send<ChangesResponse>('POST', '/api/decks/suggest', request);
 }
 
-/** The list with cards added: the engine picks the cuts. */
-export function resolveDeck(request: ResolveDeckRequest): Promise<ResolveDeckResponse> {
-  return send<ResolveDeckResponse>('POST', '/api/decks/resolve', request);
-}
-
-/** The suggestions sized again for the deck as it is now: what each one replaces if it is the next change made. */
-export function sizeSwaps(request: SwapsRequest): Promise<SwapsResponse> {
-  return send<SwapsResponse>('POST', '/api/decks/swaps', request);
+/** What can I build? Deck ideas from the whole collection of the source. */
+export function deckIdeas(request: IdeasRequest): Promise<IdeasResponse> {
+  return send<IdeasResponse>('POST', '/api/decks/ideas', request);
 }
 
 /** The guide to playing a deck list: cached, being written (poll the job) or why it cannot be written. */
 export function deckGuide(request: GuideRequest): Promise<GuideResponse> {
   return send<GuideResponse>('POST', '/api/decks/guide', request);
-}
-
-/** Suggested additions within a wildcard budget, and Claude's review of them. */
-export function improveDeck(request: ImproveRequest): Promise<ImproveResponse> {
-  return send<ImproveResponse>('POST', '/api/decks/improve', request);
 }
 
 /** A Claude job; null once the server forgot it (restarted). */
@@ -140,17 +122,14 @@ export async function aiJob(id: string): Promise<AiJobDto | null> {
   }
 }
 
-export function listSavedDecks(lang: string): Promise<SavedDeckDto[]> {
-  return getJson<SavedDeckDto[]>(`/api/saved-decks?lang=${encodeURIComponent(lang)}`);
-}
-
-export function saveDeck(unitId: string, format: string | null, cards: DeckCardDto[], lang: string): Promise<SavedDeckDto> {
-  return send<SavedDeckDto>('PUT', `/api/saved-decks/${encodeURIComponent(unitId)}?lang=${encodeURIComponent(lang)}`, { format, cards });
-}
-
-/** The chosen cards of a deck built card by card, completed with a mana base; the deck's id is its unit (custom-WB). */
+/** A deck list as the app shows it, with owned copies from the source; `lands` fills it with a mana base first. */
 export function completeDeck(request: CompleteDeckRequest): Promise<DeckDto> {
   return send<DeckDto>('POST', '/api/decks/complete', request);
+}
+
+/** Reads a pasted deck list (MTG Arena, Moxfield, Archidekt) without keeping it; throws ApiError 422 'empty' or 'no-cards'. */
+export function parseDeck(text: string): Promise<ParsedDeckDto> {
+  return send<ParsedDeckDto>('POST', '/api/decks/parse', { text });
 }
 
 export function listCustomDecks(): Promise<CustomDeckDto[]> {
@@ -161,21 +140,12 @@ export function createCustomDeck(request: SaveCustomDeckRequest): Promise<Custom
   return send<CustomDeckDto>('POST', '/api/custom-decks', request);
 }
 
-/** Keeps a pasted deck list (MTG Arena, Moxfield, Archidekt) as a deck of one's own; throws ApiError 422 'empty' or 'no-cards'. */
-export function importCustomDeck(text: string, name: string, into: string | null = null): Promise<ImportDeckResponse> {
-  return send<ImportDeckResponse>('POST', '/api/custom-decks/import', { text, name, into });
-}
-
 export function updateCustomDeck(id: string, request: SaveCustomDeckRequest): Promise<CustomDeckDto> {
   return send<CustomDeckDto>('PUT', `/api/custom-decks/${encodeURIComponent(id)}`, request);
 }
 
 export function deleteCustomDeck(id: string): Promise<void> {
   return send<void>('DELETE', `/api/custom-decks/${encodeURIComponent(id)}`);
-}
-
-export function deleteSavedDeck(unitId: string): Promise<void> {
-  return send<void>('DELETE', `/api/saved-decks/${encodeURIComponent(unitId)}`);
 }
 
 /** The collection of MTG Arena running on this machine; throws ApiError 422 with a code ('arena-not-running', …) when it cannot be read. */

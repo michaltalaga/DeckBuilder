@@ -138,6 +138,9 @@ namespace DeckBuilder.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PlanJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("TEXT");
 
@@ -181,42 +184,6 @@ namespace DeckBuilder.Api.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("ExternalLogins");
-                });
-
-            modelBuilder.Entity("DeckBuilder.Api.Data.SavedDeck", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("CardsJson")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Format")
-                        .HasMaxLength(20)
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("UnitId")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("TEXT");
-
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("TEXT");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("UserId", "UnitId")
-                        .IsUnique();
-
-                    b.ToTable("SavedDecks");
                 });
 
             modelBuilder.Entity("DeckBuilder.Api.Data.User", b =>
@@ -289,17 +256,6 @@ namespace DeckBuilder.Api.Data.Migrations
                 {
                     b.HasOne("DeckBuilder.Api.Data.User", "User")
                         .WithMany("Logins")
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("User");
-                });
-
-            modelBuilder.Entity("DeckBuilder.Api.Data.SavedDeck", b =>
-                {
-                    b.HasOne("DeckBuilder.Api.Data.User", "User")
-                        .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

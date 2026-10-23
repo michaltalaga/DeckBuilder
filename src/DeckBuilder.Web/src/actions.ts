@@ -1,22 +1,31 @@
 import * as api from './api';
 import { openLoginPopup } from './auth';
-import type { DeckFilter } from './decks';
+import { colorCode } from './decks';
 import * as storage from './storage';
 import { getState, scopeIds, scopeStamp, setState, type Lang, type Scope, type Source, type Toast } from './store';
 import { applyTheme, readTheme, type Theme } from './theme';
-import { deckSource } from './deckTools';
-import type { AnalyzeRequest, AnalyzeResponse, CardChangeResult, CollectionSummary, CustomDeckDto, DeckCardDto, DeckDto, ImportDeckResponse, ImportMode, ImportResult, MoveCardResult, SavedDeckDto } from './types';
+import { deckSource, waitForJob } from './deckTools';
+import type {
+  AnalyzeRequest,
+  AnalyzeResponse,
+  CardChangeResult,
+  CollectionSummary,
+  CustomDeckDto,
+  DeckDto,
+  DesignDto,
+  ImportMode,
+  ImportResult,
+  MoveCardResult,
+  ParsedDeckDto,
+  WildcardsDto,
+} from './types';
 
-const eagerDecks = 12;
-
-/** Raised when the analysis response changes shape (2: the MTG Arena export), so an older saved analysis is fetched again. */
-const analysisCacheVersion = 2;
+/** Raised when the analysis response changes shape (3: the match report only), so an older saved analysis is fetched again. */
+const analysisCacheVersion = 3;
 
 interface AnalysisCache {
   version: number;
   source: Source;
-  format: string | null;
-  lang: Lang;
   response: AnalyzeResponse;
 }
 
@@ -34,7 +43,7 @@ export function dismissToast(): void {
   setState({ toast: null });
 }
 
-/** Startup: API status, saved settings, the user's collections, and the last analysis when it is still valid. */
+/** Startup: API status, saved settings, the user's collections and decks, and the last analysis when it is still valid. */
 export async function start(): Promise<void> {
   applyTheme(readTheme());
   setState({ startupError: null, theme: readTheme() });
@@ -60,8 +69,9 @@ export async function start(): Promise<void> {
   }
 
   if (status.providers.length > 0) await refreshUser();
+  await loadCustomDecks();
   if (getState().user) {
-    await Promise.all([loadCollections(), loadSavedDecks(), loadCustomDecks()]);
+    await loadCollections();
     if (scopeIds(getState()).length > 0) {
       await analyzeScope();
       return;
@@ -80,52 +90,47 @@ function sourceFields(source: Source): Pick<AnalyzeRequest, 'text' | 'provider' 
 }
 
 async function runAnalysis(source: Source, options: { persist: boolean; useCache: boolean }): Promise<void> {
-  const { lang, format, status } = getState();
+  const { lang, status } = getState();
   setState({ analyzing: true, importError: null, importErrorDetail: null });
   try {
     let response: AnalyzeResponse | null = null;
     if (options.useCache) {
       const cached = await storage.getJson<AnalysisCache>(storage.keys.analysis);
-      if (
-        cached &&
-        cached.version === analysisCacheVersion &&
-        JSON.stringify(cached.source) === JSON.stringify(source) &&
-        cached.format === format &&
-        cached.lang === lang &&
-        cached.response.indexVersion === status?.indexVersion
-      ) {
+      if (cached && cached.version === analysisCacheVersion && JSON.stringify(cached.source) === JSON.stringify(source) && cached.response.indexVersion === status?.indexVersion) {
         response = cached.response;
       }
     }
     if (!response) {
-      response = await api.analyze({ ...sourceFields(source), format, lang, eager: eagerDecks });
-      const cache: AnalysisCache = { version: analysisCacheVersion, source, format, lang, response };
+      response = await api.analyze({ ...sourceFields(source), lang });
+      const cache: AnalysisCache = { version: analysisCacheVersion, source, response };
       await storage.setJson(storage.keys.analysis, cache);
     }
+    const sourceChanged = JSON.stringify(getState().source) !== JSON.stringify(source);
     if (response.error) {
       // Empty stored collections are a normal state, not an import error.
-      setState({ importError: source.kind === 'text' ? response.error : null, analysis: null, source, decks: {} });
+      setState({ importError: source.kind === 'text' ? response.error : null, analysis: null, source });
       return;
     }
-    setState({ analysis: response, source, decks: {}, savedDecks: {}, customDecks: {} });
+    // Owned copies come from the source: decks are shown again against the new one, and its ideas are its own.
+    setState({ analysis: response, source, customDecks: {}, ...(sourceChanged ? { ideas: null, ideasError: null } : {}) });
     if (options.persist && source.kind === 'text') {
       await storage.setString(storage.keys.text, source.text);
       await storage.setString(storage.keys.provider, source.provider ?? 'auto');
       await storage.persistIfPossible();
     }
   } catch (e) {
-    setState({ importError: 'api', importErrorDetail: e instanceof Error ? e.message : String(e), analysis: null, decks: {} });
+    setState({ importError: 'api', importErrorDetail: e instanceof Error ? e.message : String(e), analysis: null });
   } finally {
     setState({ analyzing: false });
   }
 }
 
-/** Quick mode: analyse pasted text or an export without saving it to a collection. */
+/** Quick mode: look up pasted text or an export without saving it to a collection. */
 export function importText(text: string, provider: string | null = null): Promise<void> {
   return runAnalysis({ kind: 'text', text, provider }, { persist: true, useCache: false });
 }
 
-/** Quick mode for MTG Arena: the API reads the running game's collection, which is then analysed like pasted text. */
+/** Quick mode for MTG Arena: the API reads the running game's collection, which is then looked up like pasted text. */
 export async function importFromArena(): Promise<void> {
   setState({ analyzing: true, importError: null, importErrorDetail: null });
   try {
@@ -149,24 +154,24 @@ export async function clearCollection(): Promise<void> {
   await storage.remove(storage.keys.text);
   await storage.remove(storage.keys.provider);
   await storage.remove(storage.keys.analysis);
-  setState({ source: null, analysis: null, decks: {}, importError: null, importErrorDetail: null });
+  setState({ source: null, analysis: null, customDecks: {}, ideas: null, importError: null, importErrorDetail: null });
   if (scopeIds(getState()).length > 0) await analyzeScope();
 }
 
-/** Analyses the collections in scope; the cache is keyed by their ids and update stamps. */
+/** Looks up the collections in scope; the cache is keyed by their ids and update stamps. */
 export async function analyzeScope(): Promise<void> {
   const s = getState();
   const ids = scopeIds(s);
   if (ids.length === 0 || !s.collections) {
-    if (s.source?.kind === 'collections') setState({ source: null, analysis: null, decks: {} });
+    if (s.source?.kind === 'collections') setState({ source: null, analysis: null, customDecks: {}, ideas: null });
     return;
   }
   await runAnalysis({ kind: 'collections', ids, stamp: scopeStamp(s, ids) }, { persist: false, useCache: true });
 }
 
 /**
- * Editing a collection does not re-run the deck engine; the decks pages call this instead, so the analysis runs once,
- * when decks are looked at, and only when a collection in scope changed since.
+ * Editing a collection does not look the cards up again; the decks pages call this instead, so it runs once, when decks are looked
+ * at, and only when a collection in scope changed since.
  */
 export async function refreshAnalysisIfStale(): Promise<void> {
   const s = getState();
@@ -177,24 +182,17 @@ export async function refreshAnalysisIfStale(): Promise<void> {
   await analyzeScope();
 }
 
-async function reanalyze(): Promise<void> {
-  const { source } = getState();
-  if (!source) return;
-  if (source.kind === 'collections') await analyzeScope();
-  else await runAnalysis(source, { persist: false, useCache: true });
-}
-
 export async function setLang(lang: Lang): Promise<void> {
-  setState({ lang });
+  // Deck checks come worded in the language: they are fetched again when shown.
+  setState({ lang, customDecks: {} });
   await storage.setString(storage.keys.language, lang);
-  await reanalyze();
 }
 
+/** The format new decks are built for unless one is picked for them. */
 export async function setFormat(format: string | null): Promise<void> {
   setState({ format });
   if (format) await storage.setString(storage.keys.format, format);
   else await storage.remove(storage.keys.format);
-  await reanalyze();
 }
 
 export function setTheme(theme: Theme): void {
@@ -208,96 +206,125 @@ export async function setScope(scope: Scope): Promise<void> {
   await analyzeScope();
 }
 
-/** Narrows the Decks page; the analysis itself stays as it is. */
-export function setDeckFilter(deckFilter: DeckFilter): void {
-  setState({ deckFilter });
+// Claude builds decks: from a request, or from one of the deck ideas of the collection.
+
+/** What the Decks page asks Claude to build. */
+export interface BuildAsk {
+  request: string;
+  format: string | null;
+  /** WUBRG letters; empty lets Claude choose. */
+  colors: string;
+  budget: WildcardsDto;
+  /** What the page calls the deck while Claude builds it; the request when none. */
+  label?: string;
 }
 
-/** A deck outside the eager set is built by the API on first open and kept for the session. */
-export async function ensureDeck(unitId: string): Promise<DeckDto | null> {
+/**
+ * Asks Claude for a deck from the cards of the source and keeps it as a deck of the user's, returning its id; null when it could not
+ * be built (the reason is in designError) or when another build replaced this one meanwhile. The build runs as a job the page polls;
+ * the player may leave the page, and the deck is kept when it is done.
+ */
+export async function buildWithClaude(ask: BuildAsk, refresh = false): Promise<string | null> {
   const s = getState();
-  const known = s.analysis?.decks[unitId] ?? s.decks[unitId];
-  if (known) return known;
-  if (!s.source || !s.analysis || s.building === unitId) return null;
-  const unit = s.analysis.ranked.find((r) => r.id === unitId);
-  if (!unit || !unit.passesGate) return null;
-  setState({ building: unitId });
+  if (!s.source) return null;
+  setState({ designError: null });
   try {
-    const deck = await api.buildDeck({ ...sourceFields(s.source), format: s.format, lang: s.lang, unitId });
-    if (deck) setState({ decks: { ...getState().decks, [unitId]: deck } });
-    return deck;
-  } catch (e) {
-    toast(e instanceof Error ? e.message : String(e), 'error');
+    const response = await api.buildDeck({ ...sourceFields(s.source), request: ask.request, format: ask.format, colors: ask.colors, budget: ask.budget, lang: s.lang, refresh });
+    if (response.status === 'ready' && response.design) return await keepDesign(response.design);
+    if (response.status !== 'running' || !response.jobId) {
+      setState({ designError: response.status });
+      return null;
+    }
+    const jobId = response.jobId;
+    setState({ designing: { jobId, label: ask.label ?? ask.request } });
+    const job = await waitForJob(jobId, () => getState().designing?.jobId !== jobId);
+    if (getState().designing?.jobId !== jobId) return null;
+    setState({ designing: null });
+    if (job?.status === 'done' && job.design) return await keepDesign(job.design);
+    setState({ designError: job?.error ?? 'failed' });
     return null;
-  } finally {
-    setState({ building: null });
+  } catch (e) {
+    setState({ designing: null, designError: e instanceof Error ? e.message : String(e) });
+    return null;
   }
 }
 
-// Saved decks: decks the user changed (improved) and kept, one per unit.
+/** Forgets the build being waited for (its deck is not kept). */
+export function cancelBuild(): void {
+  setState({ designing: null });
+}
 
-export async function loadSavedDecks(): Promise<void> {
-  if (!getState().user) {
-    setState({ saved: null, savedDecks: {} });
-    return;
-  }
+/** The deck Claude built, kept with its plan; its colors are the ones it plays. */
+async function keepDesign(design: DesignDto): Promise<string> {
+  return createCustomDeck({
+    name: design.name.trim() || design.plan.name || 'Deck',
+    colors: colorCode(design.colors),
+    format: design.format ?? null,
+    cards: design.cards,
+    pinned: [],
+    plan: design.plan,
+  });
+}
+
+/** The format and colors the deck ideas were last asked for. */
+let ideasAsked: { format: string | null; colors: string } = { format: null, colors: '' };
+
+/** What can I build? Deck ideas from the cards of the source; kept for the session. */
+export async function askIdeas(format: string | null, colors: string, refresh = false): Promise<void> {
+  const s = getState();
+  if (!s.source) return;
+  ideasAsked = { format, colors };
+  setState({ ideasError: null });
   try {
-    const list = await api.listSavedDecks(getState().lang);
-    setState({ saved: Object.fromEntries(list.map((d) => [d.unitId, d])), savedDecks: {} });
+    const response = await api.deckIdeas({ ...sourceFields(s.source), format, colors, lang: s.lang, refresh });
+    if (response.status === 'ready' && response.ideas) {
+      setState({ ideas: response.ideas });
+      return;
+    }
+    if (response.status !== 'running' || !response.jobId) {
+      setState({ ideasError: response.status });
+      return;
+    }
+    const jobId = response.jobId;
+    setState({ ideasPending: { jobId, label: '' } });
+    const job = await waitForJob(jobId, () => getState().ideasPending?.jobId !== jobId);
+    if (getState().ideasPending?.jobId !== jobId) return;
+    if (job?.status === 'done' && job.ideas) setState({ ideas: job.ideas, ideasPending: null });
+    else setState({ ideasPending: null, ideasError: job?.error ?? 'failed' });
+  } catch (e) {
+    setState({ ideasPending: null, ideasError: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/** Other deck ideas for the same format and colors. */
+export function moreIdeas(): Promise<void> {
+  return askIdeas(ideasAsked.format, ideasAsked.colors, true);
+}
+
+// The decks the user keeps: on the server when signed in, on this device otherwise.
+
+/** The decks of the device, kept for a user who is not signed in. */
+async function deviceDecks(): Promise<CustomDeckDto[]> {
+  return (await storage.getJson<CustomDeckDto[]>(storage.keys.decks)) ?? [];
+}
+
+async function storeDeviceDecks(custom: Record<string, CustomDeckDto>): Promise<void> {
+  await storage.setJson(storage.keys.decks, Object.values(custom));
+}
+
+/** An id for a deck kept on the device. */
+function newId(): string {
+  try {
+    return crypto.randomUUID();
   } catch {
-    if (getState().saved === null) setState({ saved: {} });
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   }
 }
-
-/** The saved deck as the server evaluates it against the cards in scope (owned copies, cards to craft). */
-export async function ensureSavedDeck(unitId: string): Promise<DeckDto | null> {
-  const s = getState();
-  const saved = s.saved?.[unitId];
-  if (!saved) return null;
-  const known = s.savedDecks[unitId];
-  if (known) return known;
-  try {
-    const deck = await api.evaluateDeck({ ...deckSource(s.source), format: s.format, lang: s.lang, unitId, cards: saved.cards });
-    setState({ savedDecks: { ...getState().savedDecks, [unitId]: deck } });
-    return deck;
-  } catch (e) {
-    toast(e instanceof Error ? e.message : String(e), 'error');
-    return null;
-  }
-}
-
-/** Keeps a changed list as the deck of the unit; returns the saved deck it replaced, for Undo. */
-export async function saveChangedDeck(unitId: string, cards: DeckCardDto[]): Promise<SavedDeckDto | null> {
-  const s = getState();
-  const previous = s.saved?.[unitId] ?? null;
-  const saved = await api.saveDeck(unitId, s.format, cards, s.lang);
-  const savedDecks = { ...getState().savedDecks };
-  delete savedDecks[unitId];
-  setState({ saved: { ...(getState().saved ?? {}), [unitId]: saved }, savedDecks });
-  return previous;
-}
-
-/** Goes back to the deck the engine builds from the collection. */
-export async function forgetChangedDeck(unitId: string): Promise<void> {
-  await api.deleteSavedDeck(unitId);
-  const saved = { ...(getState().saved ?? {}) };
-  delete saved[unitId];
-  const savedDecks = { ...getState().savedDecks };
-  delete savedDecks[unitId];
-  setState({ saved, savedDecks });
-}
-
-/** Undo of a save: the earlier saved list back, or the generated deck when there was none. */
-export async function restoreChangedDeck(unitId: string, previous: SavedDeckDto | null): Promise<void> {
-  if (previous) await saveChangedDeck(unitId, previous.cards);
-  else await forgetChangedDeck(unitId);
-}
-
-// Decks built card by card.
 
 export async function loadCustomDecks(): Promise<void> {
   if (!getState().user) {
-    setState({ custom: null, customDecks: {} });
+    const list = await deviceDecks();
+    setState({ custom: Object.fromEntries(list.map((d) => [d.id, d])), customDecks: {} });
     return;
   }
   try {
@@ -308,41 +335,65 @@ export async function loadCustomDecks(): Promise<void> {
   }
 }
 
-/** A new, empty deck; returns its id. */
-export async function createCustomDeck(name: string): Promise<string> {
-  const deck = await api.createCustomDeck({ name, colors: '', cards: [], pinned: [] });
-  setState({ custom: { ...(getState().custom ?? {}), [deck.id]: deck } });
+export type DeckFields = Pick<CustomDeckDto, 'name' | 'colors' | 'format' | 'cards' | 'pinned' | 'plan'>;
+
+/** A new deck (empty unless fields are given); returns its id. */
+export async function createCustomDeck(fields: Partial<DeckFields> & { name: string }): Promise<string> {
+  const request = { name: fields.name, colors: fields.colors ?? '', format: fields.format ?? null, cards: fields.cards ?? [], pinned: fields.pinned ?? [], plan: fields.plan ?? null };
+  const deck: CustomDeckDto = getState().user ? await api.createCustomDeck(request) : { id: newId(), ...request, updatedAt: new Date().toISOString() };
+  const custom = { ...(getState().custom ?? {}), [deck.id]: deck };
+  setState({ custom });
+  if (!getState().user) await storeDeviceDecks(custom);
   return deck.id;
 }
 
-/** Keeps a pasted deck list as a deck of one's own; returns it with what the list held that the deck does not. */
-export async function importCustomDeck(text: string, name: string, into: string | null = null): Promise<ImportDeckResponse> {
-  const result = await api.importCustomDeck(text, name, into);
-  // The cards changed, so the completed deck is fetched again when shown.
-  const customDecks = { ...getState().customDecks };
-  delete customDecks[result.deck.id];
-  setState({ custom: { ...(getState().custom ?? {}), [result.deck.id]: result.deck }, customDecks });
-  return result;
+/** What a pasted deck list became: the deck, and what the list held that the deck does not. */
+export interface ImportedDeck {
+  deck: CustomDeckDto;
+  sideboard: ParsedDeckDto['sideboard'];
+  unmatched: ParsedDeckDto['unmatched'];
 }
 
-/** Changes a built deck (name, colors, cards, pins); the completed deck is fetched again when shown. */
-export async function saveCustomDeck(id: string, patch: Partial<Pick<CustomDeckDto, 'name' | 'colors' | 'format' | 'cards' | 'pinned'>>): Promise<CustomDeckDto | null> {
+/**
+ * Keeps a pasted deck list as a deck of one's own, or, with <paramref name="into"/>, as the cards of that deck: its name, colors,
+ * format and plan stay, and so do its pins that are still in the list. Nothing is pinned in a new deck.
+ */
+export async function importCustomDeck(text: string, name: string, into: string | null = null): Promise<ImportedDeck> {
+  const parsed = await api.parseDeck(text);
+  const target = into ? getState().custom?.[into] : null;
+  let deck: CustomDeckDto | null;
+  if (target) {
+    deck = await saveCustomDeck(target.id, { cards: parsed.cards, pinned: target.pinned.filter((p) => parsed.cards.some((c) => c.name === p)) });
+  } else {
+    const id = await createCustomDeck({ name: (parsed.name ?? name).trim().slice(0, 100) || name, cards: parsed.cards });
+    deck = getState().custom?.[id] ?? null;
+  }
+  if (!deck) throw new Error('The deck could not be kept.');
+  return { deck, sideboard: parsed.sideboard, unmatched: parsed.unmatched };
+}
+
+/** Changes a deck (name, colors, format, cards, pins, plan); the deck is shown again from the server when next looked at. */
+export async function saveCustomDeck(id: string, patch: Partial<DeckFields>): Promise<CustomDeckDto | null> {
   const current = getState().custom?.[id];
   if (!current) return null;
   const next = { ...current, ...patch };
-  const saved = await api.updateCustomDeck(id, { name: next.name, colors: next.colors, format: next.format ?? null, cards: next.cards, pinned: next.pinned });
+  const saved: CustomDeckDto = getState().user
+    ? await api.updateCustomDeck(id, { name: next.name, colors: next.colors, format: next.format ?? null, cards: next.cards, pinned: next.pinned, plan: next.plan ?? null })
+    : { ...next, updatedAt: new Date().toISOString() };
   const customDecks = { ...getState().customDecks };
   delete customDecks[id];
-  setState({ custom: { ...(getState().custom ?? {}), [id]: saved }, customDecks });
+  const custom = { ...(getState().custom ?? {}), [id]: saved };
+  setState({ custom, customDecks });
+  if (!getState().user) await storeDeviceDecks(custom);
   return saved;
 }
 
-/** Adds the mana base the engine would pick to a deck built by hand, as the player's own cards to edit. */
+/** Adds the mana base the app picks (owned lands of the deck's colors, then basics) to a deck, as the player's own cards to edit. */
 export async function addLandsToCustomDeck(id: string): Promise<number> {
   const s = getState();
   const custom = s.custom?.[id];
   if (!custom) return 0;
-  const filled = await api.completeDeck({ ...deckSource(s.source), format: custom.format ?? s.format, lang: s.lang, colors: custom.colors, cards: custom.cards, lands: true });
+  const filled = await api.completeDeck({ ...deckSource(s.source), format: custom.format ?? s.format, lang: s.lang, colors: custom.colors, cards: custom.cards, lands: true, plan: custom.plan ?? null });
   const lands = [...filled.lands.map((e) => ({ name: e.name, copies: e.copies })), ...filled.basics.map((b) => ({ name: b.name, copies: b.count }))];
   if (lands.length === 0) return 0;
   const cards = [...custom.cards.filter((c) => !lands.some((l) => l.name === c.name)), ...lands];
@@ -351,13 +402,14 @@ export async function addLandsToCustomDeck(id: string): Promise<number> {
 }
 
 export async function deleteCustomDeck(id: string): Promise<void> {
-  await api.deleteCustomDeck(id);
+  if (getState().user) await api.deleteCustomDeck(id);
   const custom = { ...(getState().custom ?? {}) };
   delete custom[id];
   setState({ custom });
+  if (!getState().user) await storeDeviceDecks(custom);
 }
 
-/** The built deck completed with a mana base (owned lands, basics) against the cards in scope. */
+/** The deck as the server shows it against the cards in scope: owned copies, curve, sources, checks. */
 export async function ensureCustomDeck(id: string): Promise<DeckDto | null> {
   const s = getState();
   const custom = s.custom?.[id];
@@ -365,8 +417,8 @@ export async function ensureCustomDeck(id: string): Promise<DeckDto | null> {
   const known = s.customDecks[id];
   if (known) return known;
   try {
-    // No mana base of its own: a deck built by hand holds the cards the player picked, lands included.
-    const deck = await api.completeDeck({ ...deckSource(s.source), format: custom.format ?? s.format, lang: s.lang, colors: custom.colors, cards: custom.cards, lands: false });
+    // No mana base of its own: a deck holds the cards the player keeps, lands included.
+    const deck = await api.completeDeck({ ...deckSource(s.source), format: custom.format ?? s.format, lang: s.lang, colors: custom.colors, cards: custom.cards, lands: false, plan: custom.plan ?? null });
     // A newer version of the deck may have been saved meanwhile: keep this one only if it is still current.
     if (getState().custom?.[id]?.updatedAt === custom.updatedAt) setState({ customDecks: { ...getState().customDecks, [id]: deck } });
     return deck;
@@ -374,6 +426,20 @@ export async function ensureCustomDeck(id: string): Promise<DeckDto | null> {
     toast(e instanceof Error ? e.message : String(e), 'error');
     return null;
   }
+}
+
+/** Decks kept on this device move to the account on sign-in: they were the user's all along. */
+async function moveDeviceDecks(): Promise<void> {
+  const list = await deviceDecks();
+  if (list.length === 0) return;
+  for (const d of list) {
+    try {
+      await api.createCustomDeck({ name: d.name, colors: d.colors, format: d.format ?? null, cards: d.cards, pinned: d.pinned, plan: d.plan ?? null });
+    } catch {
+      return;
+    }
+  }
+  await storage.remove(storage.keys.decks);
 }
 
 // Account
@@ -391,7 +457,8 @@ export async function signIn(returnUrl: string): Promise<void> {
   }
   await refreshUser();
   if (getState().user) {
-    await Promise.all([loadCollections(), loadSavedDecks(), loadCustomDecks()]);
+    await moveDeviceDecks();
+    await Promise.all([loadCollections(), loadCustomDecks()]);
     if (scopeIds(getState()).length > 0) await analyzeScope();
   }
 }
@@ -399,8 +466,9 @@ export async function signIn(returnUrl: string): Promise<void> {
 export async function signOut(): Promise<void> {
   await api.logout();
   const { source } = getState();
-  setState({ user: null, collections: null, saved: null, savedDecks: {}, custom: null, customDecks: {} });
-  if (source?.kind === 'collections') setState({ source: null, analysis: null, decks: {} });
+  setState({ user: null, collections: null, custom: null, customDecks: {} });
+  if (source?.kind === 'collections') setState({ source: null, analysis: null, ideas: null });
+  await loadCustomDecks();
 }
 
 export async function clearEverything(): Promise<void> {

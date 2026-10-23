@@ -1,17 +1,13 @@
-using DeckBuilder.Core.Archetypes;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Core.Index;
 
-/// <summary>The runtime card database: cards, name lookups, tag catalog and archetypes.</summary>
+/// <summary>The runtime card database: cards and name lookups.</summary>
 public sealed class CardIndex
 {
     private readonly Dictionary<string, int[]> _byName;
     private readonly Dictionary<string, int[]> _byFaceName;
-    private readonly Dictionary<string, int> _tagIds;
-    private readonly Dictionary<int, TagInfo> _tags;
-    private readonly Dictionary<int, RuleInfo> _rules;
     private readonly Dictionary<Color, Card> _basics;
 
     private CardIndex(IndexMeta meta, Card[] cards, Dictionary<string, int[]> byName, Dictionary<string, int[]> byFaceName)
@@ -20,14 +16,11 @@ public sealed class CardIndex
         Cards = cards;
         _byName = byName;
         _byFaceName = byFaceName;
-        _tagIds = meta.Tags.ToDictionary(t => t.Key, t => t.Id, StringComparer.Ordinal);
-        _tags = meta.Tags.ToDictionary(t => t.Id);
-        _rules = meta.Rules.ToDictionary(r => r.Id);
         _basics = new Dictionary<Color, Card>();
         foreach (var card in cards)
         {
-            if (card.IsBasicLand && (card.Types & CardType.Snow) == 0 && Colors.TryBasicLandColor(card.Name, out var color) && !_basics.ContainsKey(color))
-                _basics[color] = card;
+            if (!card.IsBasicLand || (card.Types & CardType.Snow) != 0) continue;
+            if (Colors.TryBasicLandColor(card.Name, out var color) || card.Name == "Wastes") _basics.TryAdd(color, card);
         }
     }
 
@@ -37,29 +30,13 @@ public sealed class CardIndex
 
     public string Version => Meta.Version;
 
-    /// <summary>True when at least one card carries a rating from config/card-ratings.jsonl.</summary>
-    public bool HasRatings { get; private init; }
-
     /// <summary>Whether the index knows which cards are on MTG Arena (<see cref="Card.ArenaRarity"/>).</summary>
     public bool HasArena { get; private init; }
 
-    /// <summary>The theme archetypes, numbered as <see cref="ThemeLink.Theme"/>.</summary>
-    public IReadOnlyList<ArchetypeDefinition> Themes { get; private init; } = [];
-
+    /// <summary>The basic land of each color, and Wastes under <see cref="Color.None"/> (the basic of a colorless deck).</summary>
     public IReadOnlyDictionary<Color, Card> Basics => _basics;
 
     public IEnumerable<KeyValuePair<string, int[]>> NameEntries => _byName;
-
-    public bool TryGetTagId(string key, out int id)
-    {
-        if (_tagIds.TryGetValue(key, out id)) return true;
-        id = -1;
-        return false;
-    }
-
-    public TagInfo? GetTag(int id) => _tags.GetValueOrDefault(id);
-
-    public RuleInfo? GetRule(int id) => _rules.GetValueOrDefault(id);
 
     public IReadOnlyList<Card> FindByName(string normalizedName)
         => _byName.TryGetValue(normalizedName, out var ids) ? ids.Select(i => Cards[i]).ToArray() : [];
@@ -85,11 +62,7 @@ public sealed class CardIndex
     {
         if (doc.Schema != IndexDocument.CurrentSchema) throw new InvalidDataException($"Unsupported index schema {doc.Schema}.");
         var n = doc.Count;
-        var rated = doc.Rating.Length == n;
         var arena = doc.ArenaRarity.Length == n;
-        var stride = doc.FitKeys.Length;
-        // Cards keep the fit columns as stored; each archetype learns its column (a theme, or an archetype added since, has none).
-        foreach (var a in meta.Archetypes) a.FitColumn = Array.IndexOf(doc.FitKeys, a.Id);
         var cards = new Card[n];
         var byName = new Dictionary<string, List<int>>(n, StringComparer.Ordinal);
         var byFace = new Dictionary<string, List<int>>(n / 8, StringComparer.Ordinal);
@@ -105,18 +78,6 @@ public sealed class CardIndex
                 for (var f = faceStart; f < faceEnd; f++)
                     faces[f - faceStart] = new CardFace(doc.FaceName[f], doc.FaceCost[f], doc.FaceType[f]);
             }
-
-            var tagStart = doc.TagOff[i];
-            var tagEnd = doc.TagOff[i + 1];
-            var tags = new TagHit[tagEnd - tagStart];
-            for (var t = tagStart; t < tagEnd; t++)
-            {
-                var v = doc.TagVal[t];
-                tags[t - tagStart] = new TagHit(v >> IndexDocument.TagIdShift, (v >> IndexDocument.RuleIdShift) & IndexDocument.RuleIdMask, (TagSource)(v & IndexDocument.SourceMask));
-            }
-
-            var rating = rated ? doc.Rating[i] : -1;
-            var fit = rating >= 0 && stride > 0 ? doc.Fit.AsSpan(i * stride, stride).ToArray() : Array.Empty<int>();
 
             var card = new Card
             {
@@ -140,9 +101,6 @@ public sealed class CardIndex
                 CollectorNumber = doc.Number[i],
                 Layout = (Layout)doc.Layout[i],
                 Faces = faces,
-                Tags = tags,
-                Rating = rating,
-                Fit = fit,
             };
             cards[i] = card;
 
@@ -153,31 +111,7 @@ public sealed class CardIndex
             }
         }
 
-        var themes = meta.Archetypes.Where(a => a.Theme is not null).ToArray();
-        var index = new CardIndex(meta, cards, Freeze(byName), Freeze(byFace)) { HasRatings = cards.Any(c => c.IsRated), HasArena = arena, Themes = themes };
-        RoleDeriver.Apply(index);
-        LinkThemes(index, themes);
-        return index;
-    }
-
-    /// <summary>Gives every card its theme links from its theme tags (members and payoffs of each theme).</summary>
-    private static void LinkThemes(CardIndex index, ArchetypeDefinition[] themes)
-    {
-        var byTag = new Dictionary<int, ThemeLink>();
-        for (var t = 0; t < themes.Length; t++)
-        {
-            if (index.TryGetTagId(themes[t].Theme!.MemberTag, out var member)) byTag[member] = new ThemeLink(t, Payoff: false);
-            if (index.TryGetTagId(themes[t].Theme!.PayoffTag, out var payoff)) byTag[payoff] = new ThemeLink(t, Payoff: true);
-        }
-        if (byTag.Count == 0) return;
-        var links = new List<ThemeLink>();
-        foreach (var card in index.Cards)
-        {
-            links.Clear();
-            foreach (var hit in card.Tags)
-                if (byTag.TryGetValue(hit.TagId, out var link)) links.Add(link);
-            if (links.Count > 0) card.ThemeLinks = links.ToArray();
-        }
+        return new CardIndex(meta, cards, Freeze(byName), Freeze(byFace)) { HasArena = arena };
     }
 
     private static void Add(Dictionary<string, List<int>> map, string key, int id)

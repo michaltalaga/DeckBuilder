@@ -11,7 +11,7 @@ namespace DeckBuilder.DataBuild.Tests;
 
 public class JsonlReaderTests
 {
-    private const string Line = "{\"id\":\"1\",\"slug\":\"a\"}";
+    private const string Line = "{\"id\":\"1\",\"name\":\"a\"}";
 
     [Fact]
     public async Task ReadsPlainGzippedAndArrayFiles()
@@ -44,7 +44,7 @@ public class JsonlReaderTests
         static async Task<int> Count(string path)
         {
             var n = 0;
-            await foreach (var _ in JsonlReader.ReadAsync(path, ScryfallJsonContext.Default.ScryfallTagHeader)) n++;
+            await foreach (var _ in JsonlReader.ReadAsync(path, ScryfallJsonContext.Default.ScryfallCard)) n++;
             return n;
         }
     }
@@ -75,11 +75,9 @@ public class IndexBuildTests : IAsyncLifetime
     {
         OutDir = outDir,
         CacheDir = Path.Combine(outDir, "cache"),
-        ConfigDir = TestPaths.ConfigDir,
         LocalBulkFiles = new Dictionary<string, string>
         {
             ["default_cards"] = Path.Combine(TestPaths.FixturesDir, "mini-default-cards.jsonl"),
-            ["oracle_tags"] = Path.Combine(TestPaths.FixturesDir, "mini-oracle-tags.jsonl"),
         },
         ScryfallUpdatedAt = "2026-09-14T00:00:00Z",
     }, TextWriter.Null).RunAsync(CancellationToken.None);
@@ -135,44 +133,9 @@ public class IndexBuildTests : IAsyncLifetime
         Assert.True(delver.HasBackFace);
         Assert.Equal(1, delver.EffectiveMv);
 
-        var changeling = Card("Amoeboid Changeling");
-        Assert.True(changeling.IsChangeling);
-        Assert.True(changeling.HasSubtype("Elf"));
-
         var plains = Card("Plains");
         Assert.True(plains.IsBasicLand);
         Assert.Same(plains, _index.Basics[Color.W]);
-    }
-
-    [Fact]
-    public void MergesRuleAndTaggerTags()
-    {
-        Assert.True(_index.TryGetTagId("sac-outlet", out var sac));
-        Assert.True(_index.TryGetTagId("removal-creature", out var removal));
-        Assert.True(_index.TryGetTagId("board-wipe", out var wipe));
-        Assert.True(_index.TryGetTagId("dies-trigger", out var dies));
-        Assert.True(_index.TryGetTagId("elf-payoff", out var elf));
-
-        var seer = Card("Viscera Seer").GetTag(sac);
-        Assert.NotNull(seer);
-        Assert.Equal(TagSource.Rule | TagSource.Tagger, seer.Value.Sources);
-        Assert.True(seer.Value.RuleId > 0);
-
-        var blade = Card("Doom Blade").GetTag(removal);
-        Assert.Equal(TagSource.Rule | TagSource.Tagger, blade!.Value.Sources);
-
-        // Weak taggings are ignored: Lightning Bolt's removal tag comes from the rule only.
-        var bolt = Card("Lightning Bolt").GetTag(removal);
-        Assert.Equal(TagSource.Rule, bolt!.Value.Sources);
-
-        Assert.Equal(TagSource.Rule | TagSource.Tagger, Card("Wrath of God").GetTag(wipe)!.Value.Sources);
-        Assert.Equal(TagSource.Rule | TagSource.Tagger, Card("Blood Artist").GetTag(dies)!.Value.Sources);
-
-        // Tagger-only tag: Llanowar Elves is not an Elf payoff by rule, but the community says typal-elf.
-        var elves = Card("Llanowar Elves").GetTag(elf);
-        Assert.Equal(TagSource.Tagger, elves!.Value.Sources);
-        Assert.Equal(0, elves.Value.RuleId);
-        Assert.DoesNotContain(_report.UnknownSlugs, s => s is "sacrifice-outlet" or "removal-creature");
     }
 
     [Fact]

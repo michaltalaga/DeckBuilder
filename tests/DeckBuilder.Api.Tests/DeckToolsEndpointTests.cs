@@ -2,9 +2,14 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using System.Text.RegularExpressions;
 using DeckBuilder.Api.Ai;
+using DeckBuilder.Api.Data;
 using DeckBuilder.Contracts;
-using DeckBuilder.DataBuild.Config;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -28,24 +33,19 @@ public sealed class FakeClaude : IClaude
         Interlocked.Increment(ref _calls);
         return Task.FromResult(Answer(schema, input));
     }
+
+    /// <summary>The id a question gave a card: its line reads "c12 · … · Name …".</summary>
+    public static string IdOf(string input, string name)
+    {
+        var m = Regex.Match(input, @"^(c\d+) · [^\n]*?· " + Regex.Escape(name) + @"( \{| ·|\n)", RegexOptions.Multiline);
+        return m.Success ? m.Groups[1].Value : throw new InvalidOperationException($"{name} is not in the question");
+    }
 }
 
-/// <summary>The fixture index with theme thresholds small enough for its dozen cards, and a fake Claude.</summary>
-public sealed class ThemedApiFactory : IndexedApiFactory
+/// <summary>The fixture index and a fake Claude.</summary>
+public sealed class ClaudeApiFactory : IndexedApiFactory
 {
     public FakeClaude Claude { get; } = new();
-
-    protected override ThemeSettings? Themes => new()
-    {
-        MinMembers = 1,
-        MinPayoffs = 1,
-        DeckMembers = 1,
-        DeckPayoffs = 1,
-        MemberQuota = 4,
-        TribeQuota = 4,
-        PayoffQuota = 2,
-        MinTaggerCards = 1,
-    };
 
     protected override void ConfigureTestServices(IServiceCollection services)
     {
@@ -54,17 +54,16 @@ public sealed class ThemedApiFactory : IndexedApiFactory
     }
 }
 
-public class DeckToolsEndpointTests : IClassFixture<ThemedApiFactory>
+public class DeckToolsEndpointTests : IClassFixture<ClaudeApiFactory>
 {
-    private const string Unit = "sacrifice-B";
-    private readonly ThemedApiFactory _factory;
+    private readonly ClaudeApiFactory _factory;
 
-    public DeckToolsEndpointTests(ThemedApiFactory factory)
+    public DeckToolsEndpointTests(ClaudeApiFactory factory)
     {
         _factory = factory;
     }
 
-    /// <summary>Four Viscera Seer, four Doom Blade and basics: a sacrifice outlet with nothing that rewards it.</summary>
+    /// <summary>Four Viscera Seer, four Doom Blade and basics.</summary>
     private static List<DeckCardDto> List() => [new("Viscera Seer", 4), new("Doom Blade", 4), new("Plains", 52)];
 
     private HttpClient Client(bool signedIn = false)
@@ -84,7 +83,7 @@ public class DeckToolsEndpointTests : IClassFixture<ThemedApiFactory>
 
     private static async Task<AiJobDto> WaitAsync(HttpClient client, string jobId)
     {
-        for (var i = 0; i < 100; i++)
+        for (var i = 0; i < 200; i++)
         {
             var job = (await client.GetFromJsonAsync($"/api/ai/jobs/{jobId}", ContractsJsonContext.Default.AiJobDto))!;
             if (job.Status != "running") return job;
@@ -94,23 +93,105 @@ public class DeckToolsEndpointTests : IClassFixture<ThemedApiFactory>
     }
 
     [Fact]
-    public async Task EvaluatesAnyListAndMarksCardsNotOwned()
+    public async Task BuildAsksClaudeForADeckOfTheCollectionsCardsKeepsTheRulesAndStoresTheAnswer()
     {
+        _factory.Claude.Answer = (schema, input) =>
+        {
+            if (!schema.Contains("\"lands\"") || schema.Contains("\"changes\"")) throw new InvalidOperationException("not a build question");
+            Assert.Contains("Request: board wipes", input);
+            Assert.Contains("Wrath of God", input);
+            return JsonDocument.Parse($$"""
+                {"name":"White Wrath","colors":"W","pace":"control","plan":"Wipe the board with {{FakeClaude.IdOf(input, "Wrath of God")}}.",
+                 "engine":[],"lands":24,
+                 "cards":[{"card":"{{FakeClaude.IdOf(input, "Wrath of God")}}","copies":4,"roles":["interaction"],"why":"Clears the board."}]}
+                """).RootElement;
+        };
         using var client = Client();
-        var deck = await PostAsync(client, "/api/decks/evaluate", new EvaluateRequest("4 Viscera Seer", null, null, "en", Unit, [.. List(), new("Blood Artist", 2)]),
-            ContractsJsonContext.Default.EvaluateRequest, ContractsJsonContext.Default.DeckDto);
-        Assert.Equal(62, deck.TotalCards);
-        Assert.Contains(deck.Warnings, w => w.Kind == "wrongsize");
-        var entries = deck.Creatures.Concat(deck.Spells).ToList();
-        Assert.Equal(4, entries.Single(e => e.Name == "Viscera Seer").Owned);
-        var artist = entries.Single(e => e.Name == "Blood Artist");
-        Assert.Equal(0, artist.Owned);
-        Assert.Equal("uncommon", artist.Rarity);
+        var request = new BuildDeckRequest("4 Wrath of God", null, "board wipes", null, null, null, "en");
+        var calls = _factory.Claude.Calls;
+        var started = await PostAsync(client, "/api/decks/build", request, ContractsJsonContext.Default.BuildDeckRequest, ContractsJsonContext.Default.DesignResponse);
+        Assert.Equal("running", started.Status);
+        var job = await WaitAsync(client, started.JobId!);
+        Assert.True(job.Status == "done", job.Error);
+        var design = job.Design!;
+        Assert.Equal(("White Wrath", "W", "control"), (design.Name, design.Colors, design.Plan.Pace));
+        Assert.Equal("Wipe the board with Wrath of God.", design.Plan.Plan);
+        // Four spells and 24 lands: the app fills the deck to 60 with lands, and says so. The 28 cards sent Claude's deck back once.
+        Assert.Equal([new DeckCardDto("Wrath of God", 4), new DeckCardDto("Plains", 56)], design.Cards);
+        Assert.True(design.Revised);
+        Assert.Contains(design.Fixes, f => f.StartsWith("32 more lands"));
+        Assert.Equal(calls + 2, _factory.Claude.Calls);
+        Assert.Equal(["interaction"], design.Plan.Notes.Single().Roles);
 
-        using var unknown = await client.PostAsync("/api/decks/evaluate", JsonContent.Create(new EvaluateRequest(null, null, null, "en", Unit, [new("No Such Card", 4)]), ContractsJsonContext.Default.EvaluateRequest));
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, unknown.StatusCode);
-        using var nounit = await client.PostAsync("/api/decks/evaluate", JsonContent.Create(new EvaluateRequest(null, null, null, "en", "nope-B", List()), ContractsJsonContext.Default.EvaluateRequest));
-        Assert.Equal(HttpStatusCode.NotFound, nounit.StatusCode);
+        // The same request again: the stored deck, no new question; refresh builds again.
+        var again = await PostAsync(client, "/api/decks/build", request, ContractsJsonContext.Default.BuildDeckRequest, ContractsJsonContext.Default.DesignResponse);
+        Assert.Equal("ready", again.Status);
+        Assert.Equal(design.Cards, again.Design!.Cards);
+        Assert.Equal(calls + 2, _factory.Claude.Calls);
+        var refreshed = await PostAsync(client, "/api/decks/build", request with { Refresh = true }, ContractsJsonContext.Default.BuildDeckRequest, ContractsJsonContext.Default.DesignResponse);
+        Assert.Equal("running", refreshed.Status);
+        Assert.Equal("done", (await WaitAsync(client, refreshed.JobId!)).Status);
+
+        using (var noSource = await client.PostAsync("/api/decks/build", JsonContent.Create(request with { Text = null }, ContractsJsonContext.Default.BuildDeckRequest)))
+            Assert.Equal(HttpStatusCode.BadRequest, noSource.StatusCode);
+        using (var noCards = await client.PostAsync("/api/decks/build", JsonContent.Create(request with { Text = "4 Qqq Zzz Wwww" }, ContractsJsonContext.Default.BuildDeckRequest)))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, noCards.StatusCode);
+        using (var badBudget = await client.PostAsync("/api/decks/build", JsonContent.Create(request with { Budget = new WildcardsDto(-1, 0, 0, 0) }, ContractsJsonContext.Default.BuildDeckRequest)))
+            Assert.Equal(HttpStatusCode.BadRequest, badBudget.StatusCode);
+    }
+
+    [Fact]
+    public async Task SuggestBringsInCheckedCardsForADeckSoFar()
+    {
+        _factory.Claude.Answer = (schema, input) =>
+        {
+            Assert.Contains("\"changes\"", schema);
+            Assert.Contains("The deck has no plan yet", input);
+            return JsonDocument.Parse($$"""
+                {"name":"Sacrifice","pace":"midrange","plan":"Sacrifice creatures for value.","engine":[],"lands":24,
+                 "changes":[
+                   {"add":"{{FakeClaude.IdOf(input, "Viscera Seer")}}","copies":4,"remove":[],"roles":["engine"],"why":"The sacrifice outlet."},
+                   {"add":"{{FakeClaude.IdOf(input, "Blood Artist")}}","copies":4,"remove":[],"roles":["engine"],"why":"Drains on every death."}],
+                 "notes":[]}
+                """).RootElement;
+        };
+        using var client = Client();
+        var request = new SuggestRequest("4 Doom Blade\n4 Viscera Seer\n4 Blood Artist", null, null, "en", "", [new("Doom Blade", 4)], ["Doom Blade"], null, null, 6);
+        var started = await PostAsync(client, "/api/decks/suggest", request, ContractsJsonContext.Default.SuggestRequest, ContractsJsonContext.Default.ChangesResponse);
+        Assert.Equal("running", started.Status);
+        var job = await WaitAsync(client, started.JobId!);
+        Assert.True(job.Status == "done", job.Error);
+        var changes = job.Changes!;
+        // At most six copies in all: four Seers, then two Artists.
+        Assert.Equal([("Viscera Seer", 4, 4), ("Blood Artist", 2, 4)], changes.Changes.Select(c => (c.Card.Name, c.Copies, c.Owned)));
+        Assert.All(changes.Changes, c => Assert.Empty(c.Out));
+        Assert.Equal("B", changes.Colors);
+        Assert.True(changes.Free > 0);
+        Assert.Equal("Sacrifice creatures for value.", changes.Plan.Plan);
+        Assert.Contains(changes.Plan.Notes, n => n.Name == "Blood Artist" && n.Why == "Drains on every death.");
+
+        using var bad = await client.PostAsync("/api/decks/suggest", JsonContent.Create(request with { MaxCopies = 0 }, ContractsJsonContext.Default.SuggestRequest));
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+    }
+
+    [Fact]
+    public async Task IdeasNameTheDecksTheCollectionSupports()
+    {
+        _factory.Claude.Answer = (schema, input) =>
+        {
+            Assert.Contains("\"ideas\"", schema);
+            return JsonDocument.Parse($$"""
+                {"ideas":[{"name":"Black Sacrifice","colors":"B","pace":"midrange","pitch":"Seer and Artist.",
+                  "keyCards":["{{FakeClaude.IdOf(input, "Viscera Seer")}}","{{FakeClaude.IdOf(input, "Blood Artist")}}"],"request":"Sacrifice with Blood Artist"}]}
+                """).RootElement;
+        };
+        using var client = Client();
+        var started = await PostAsync(client, "/api/decks/ideas", new IdeasRequest("4 Viscera Seer\n4 Blood Artist\n4 Doom Blade", null, null, null, "en"),
+            ContractsJsonContext.Default.IdeasRequest, ContractsJsonContext.Default.IdeasResponse);
+        var job = await WaitAsync(client, started.JobId!);
+        var idea = Assert.Single(job.Ideas!.Ideas);
+        Assert.Equal(("Black Sacrifice", "B", "Sacrifice with Blood Artist"), (idea.Name, idea.Colors, idea.Request));
+        Assert.Equal(["Viscera Seer", "Blood Artist"], idea.KeyCards);
     }
 
     [Fact]
@@ -120,6 +201,8 @@ public class DeckToolsEndpointTests : IClassFixture<ThemedApiFactory>
         {
             Assert.Contains("c1 · 4× Viscera Seer", input);
             Assert.Contains("Sacrifice a creature: Scry 1.", input);
+            Assert.Contains("Plan: Sacrifice for value.", input);
+            Assert.Contains("Role: engine; The outlet.", input);
             return JsonDocument.Parse("""
                 {"plan":"Sacrifice creatures to [[c1]] for value.","pace":"midrange",
                  "keyCards":[{"card":"c1","text":"Keep [[c1]] alive."},{"card":"c99","text":"Not a card of the deck."}],
@@ -130,7 +213,8 @@ public class DeckToolsEndpointTests : IClassFixture<ThemedApiFactory>
                 """).RootElement;
         };
         using var client = Client();
-        var request = new GuideRequest(null, "en", Unit, List());
+        var plan = new DeckPlanDto("Sacrifice", "midrange", "Sacrifice for value.", [], 24, [new CardNoteDto("Viscera Seer", ["engine"], "The outlet.")]);
+        var request = new GuideRequest(null, "en", List(), plan);
         var status = await client.GetFromJsonAsync("/api/status", ContractsJsonContext.Default.StatusDto);
         Assert.True(status!.Ai);
 
@@ -156,301 +240,143 @@ public class DeckToolsEndpointTests : IClassFixture<ThemedApiFactory>
     }
 
     [Fact]
-    public async Task WithoutClaudeTheGuideIsUnavailable()
+    public async Task WithoutClaudeNothingIsAsked()
     {
-        using var factory = new ThemedApiFactory();
-        await ((Xunit.IAsyncLifetime)factory).InitializeAsync();
+        using var factory = new ClaudeApiFactory();
+        await ((IAsyncLifetime)factory).InitializeAsync();
         factory.Claude.Available = false;
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Requested-With", "XMLHttpRequest");
-        var response = await PostAsync(client, "/api/decks/guide", new GuideRequest(null, "pl", Unit, List()), ContractsJsonContext.Default.GuideRequest, ContractsJsonContext.Default.GuideResponse);
-        Assert.Equal("unavailable", response.Status);
-        await ((Xunit.IAsyncLifetime)factory).DisposeAsync();
+        var guide = await PostAsync(client, "/api/decks/guide", new GuideRequest(null, "pl", List()), ContractsJsonContext.Default.GuideRequest, ContractsJsonContext.Default.GuideResponse);
+        Assert.Equal("unavailable", guide.Status);
+        var build = await PostAsync(client, "/api/decks/build", new BuildDeckRequest("4 Wrath of God", null, "", null, null, null, "en"),
+            ContractsJsonContext.Default.BuildDeckRequest, ContractsJsonContext.Default.DesignResponse);
+        Assert.Equal("unavailable", build.Status);
+        Assert.Equal(0, factory.Claude.Calls);
+        await ((IAsyncLifetime)factory).DisposeAsync();
     }
 
     [Fact]
-    public async Task ImproveListsOwnedAdditionsAndClaudeReviewsThem()
-    {
-        _factory.Claude.Answer = (schema, input) =>
-        {
-            Assert.Contains("Blood Artist", input);
-            var first = JsonDocument.Parse(schema).RootElement.GetProperty("properties").GetProperty("picks").GetProperty("items")
-                .GetProperty("properties").GetProperty("addition").GetProperty("enum")[0].GetString();
-            return JsonDocument.Parse($$"""{"summary":"Add payoffs for [[c1]].","picks":[{"addition":"{{first}}","why":"Drains on every sacrifice."}],"keep":[],"flags":[]}""").RootElement;
-        };
-        using var client = Client();
-        var request = new ImproveRequest("4 Viscera Seer\n4 Doom Blade\n4 Blood Artist", null, null, "en", Unit, List(), new WildcardsDto(0, 0, 0, 0), 8);
-        var response = await PostAsync(client, "/api/decks/improve", request, ContractsJsonContext.Default.ImproveRequest, ContractsJsonContext.Default.ImproveResponse);
-
-        var artist = Assert.Single(response.Additions, a => a.Card.Name == "Blood Artist");
-        Assert.Equal((4, 4, 0), (artist.Copies, artist.Owned, artist.Craft));
-        Assert.True(artist.SynergyGain > 0);
-        Assert.Equal([new DeckCardDto("Doom Blade", 4)], artist.Cuts);
-        Assert.Contains(response.Plan, a => a.Id == artist.Id);
-        Assert.Equal("running", response.ReviewStatus);
-
-        var job = await WaitAsync(client, response.JobId!);
-        Assert.Equal("done", job.Status);
-        var review = job.Review!;
-        Assert.Equal("Add payoffs for [[Viscera Seer]].", review.Summary);
-        Assert.Equal("Drains on every sacrifice.", review.Picks.Single().Why);
-        Assert.Equal(artist.Id, review.Picks.Single().Addition.Id);
-
-        // The same question again: Claude's review from the database.
-        var again = await PostAsync(client, "/api/decks/improve", request, ContractsJsonContext.Default.ImproveRequest, ContractsJsonContext.Default.ImproveResponse);
-        Assert.Equal("ready", again.ReviewStatus);
-        Assert.Equal(review.Summary, again.Review!.Summary);
-
-        using var badBudget = await client.PostAsync("/api/decks/improve", JsonContent.Create(request with { Budget = new WildcardsDto(-1, 0, 0, 0) }, ContractsJsonContext.Default.ImproveRequest));
-        Assert.Equal(HttpStatusCode.BadRequest, badBudget.StatusCode);
-    }
-
-    [Fact]
-    public async Task ResolveCutsWhatTheAdditionsReplaceAndSparesKeptCards()
+    public async Task CompletingADeckAddsLandsInItsColorsAndChecksIt()
     {
         using var client = Client();
-        // The fixture has no Arena printing of Blood Artist: only owned copies can come in.
-        var request = new ResolveDeckRequest("4 Viscera Seer\n4 Doom Blade\n3 Blood Artist", null, null, "en", Unit, List(), [new("Blood Artist", 4)]);
-        var resolved = await PostAsync(client, "/api/decks/resolve", request, ContractsJsonContext.Default.ResolveDeckRequest, ContractsJsonContext.Default.ResolveDeckResponse);
-        Assert.Equal([new DeckCardDto("Doom Blade", 3)], resolved.Cuts);
-        Assert.Equal(60, resolved.Stats.TotalCards);
-        Assert.True(resolved.Stats.Synergy > 0);
-        Assert.Equal(new WildcardsDto(0, 0, 0, 0), resolved.Crafts);
-        Assert.Equal([new DeckCardDto("Viscera Seer", 4), new DeckCardDto("Doom Blade", 1), new DeckCardDto("Blood Artist", 3), new DeckCardDto("Plains", 52)], resolved.Cards);
+        var deck = await PostAsync(client, "/api/decks/complete", new CompleteDeckRequest("2 Wrath of God", null, null, "en", "", [new("Wrath of God", 2)]),
+            ContractsJsonContext.Default.CompleteDeckRequest, ContractsJsonContext.Default.DeckDto);
+        // White from Wrath of God, whose pips ask for Plains (the fixture's only basic).
+        Assert.Equal("W", deck.Colors);
+        Assert.Contains(deck.Basics, b => b.Name == "Plains" && b.Count > 0);
+        Assert.Equal(2, deck.Creatures.Concat(deck.Spells).Sum(e => e.Copies));
+        Assert.Equal(2, deck.Spells.Single().Owned);
+        Assert.Contains(deck.Warnings, w => w.Kind == "size");
 
-        var kept = await PostAsync(client, "/api/decks/resolve", request with { Keep = ["Doom Blade"] }, ContractsJsonContext.Default.ResolveDeckRequest, ContractsJsonContext.Default.ResolveDeckResponse);
-        Assert.Equal([new DeckCardDto("Viscera Seer", 3)], kept.Cuts);
+        // Kept as chosen, with a plan: the roles and reasons come with the cards.
+        var plan = new DeckPlanDto("Wrath", "control", "Wipe.", [], 24, [new CardNoteDto("Wrath of God", ["interaction"], "Clears the board.")]);
+        var kept = await PostAsync(client, "/api/decks/complete", new CompleteDeckRequest(null, null, null, "en", "", [new("Wrath of God", 2)], Lands: false, Plan: plan),
+            ContractsJsonContext.Default.CompleteDeckRequest, ContractsJsonContext.Default.DeckDto);
+        Assert.Empty(kept.Basics);
+        var wrath = kept.Spells.Single();
+        Assert.Equal(["interaction"], wrath.Roles);
+        Assert.Equal(("Clears the board.", 0), (wrath.Why, wrath.Owned));
+        Assert.Equal(2, kept.Interaction);
     }
 
     [Fact]
-    public async Task SwapsSayWhatEachSuggestionReplacesMadeOnItsOwn()
+    public async Task ReadsAPastedDeckListWithoutKeepingIt()
     {
+        const string list = "About\nName Bolt Control\n\nDeck\n4 A-Lightning Bolt\n2 Doom Blade (M12) 92\n2 doom blade (M12) 92\n1 No Such Card (FDN) 1\n7 Plains (M21) 262\n\nSideboard\n2 Viscera Seer (M11) 118\n";
         using var client = Client();
-        // Three Blood Artists owned and no wildcards: three copies can come in; Wrath of God is not owned, so it cannot.
-        var request = new SwapsRequest("4 Viscera Seer\n4 Doom Blade\n3 Blood Artist", null, null, "en", Unit, List(),
-            [new("s1", "Blood Artist", 4), new("s2", "Wrath of God", 2)], new WildcardsDto(0, 0, 0, 0));
-        var swaps = await PostAsync(client, "/api/decks/swaps", request, ContractsJsonContext.Default.SwapsRequest, ContractsJsonContext.Default.SwapsResponse);
-        var artist = Assert.Single(swaps.Additions);
-        Assert.Equal(("s1", "Blood Artist", 3, 0), (artist.Id, artist.Card.Name, artist.Copies, artist.Craft));
-        // What the line says it replaces is what making that change cuts.
-        var made = await PostAsync(client, "/api/decks/resolve", new ResolveDeckRequest(request.Text, null, null, "en", Unit, List(), [new("Blood Artist", 3)]),
-            ContractsJsonContext.Default.ResolveDeckRequest, ContractsJsonContext.Default.ResolveDeckResponse);
-        Assert.Equal(made.Cuts, artist.Cuts);
-        Assert.Equal([new DeckCardDto("Doom Blade", 3)], artist.Cuts);
+        var parsed = await PostAsync(client, "/api/decks/parse", new ParseDeckRequest(list), ContractsJsonContext.Default.ParseDeckRequest, ContractsJsonContext.Default.ParsedDeckDto);
+        // The list names itself; Arena's rebalanced "A-" card is the paper card; one card on two lines is one entry; basics stay.
+        Assert.Equal("Bolt Control", parsed.Name);
+        Assert.Equal([new DeckCardDto("Lightning Bolt", 4), new DeckCardDto("Doom Blade", 4), new DeckCardDto("Plains", 7)], parsed.Cards);
+        Assert.Equal([new DeckCardDto("Viscera Seer", 2)], parsed.Sideboard);
+        Assert.Equal([("No Such Card", 1)], parsed.Unmatched.Select(u => (u.Name, u.Quantity)));
 
-        var kept = await PostAsync(client, "/api/decks/swaps", request with { Keep = ["Doom Blade"] }, ContractsJsonContext.Default.SwapsRequest, ContractsJsonContext.Default.SwapsResponse);
-        Assert.Equal([new DeckCardDto("Viscera Seer", 3)], kept.Additions.Single().Cuts);
-
-        using var none = await client.PostAsync("/api/decks/swaps", JsonContent.Create(request with { Additions = [] }, ContractsJsonContext.Default.SwapsRequest));
-        Assert.Equal(HttpStatusCode.BadRequest, none.StatusCode);
+        using (var empty = await client.PostAsync("/api/decks/parse", JsonContent.Create(new ParseDeckRequest(""), ContractsJsonContext.Default.ParseDeckRequest)))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, empty.StatusCode);
+        using (var unknown = await client.PostAsync("/api/decks/parse", JsonContent.Create(new ParseDeckRequest("Deck\n4 Qqq Zzz Wwww\n"), ContractsJsonContext.Default.ParseDeckRequest)))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, unknown.StatusCode);
     }
 
     [Fact]
-    public async Task SignedInUsersKeepChangedDecks()
+    public async Task SignedInUsersKeepDecksWithTheirPlans()
     {
         await _factory.EnsureTestUserAsync();
         using (var anonymous = Client())
-        {
-            using var denied = await anonymous.GetAsync("/api/saved-decks");
-            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-        }
-
-        using var client = Client(signedIn: true);
-        using (var put = await client.PutAsync($"/api/saved-decks/{Unit}?lang=en", JsonContent.Create(new SaveDeckRequest("standard", List()), ContractsJsonContext.Default.SaveDeckRequest)))
-        {
-            Assert.Equal(HttpStatusCode.OK, put.StatusCode);
-            var saved = (await put.Content.ReadFromJsonAsync(ContractsJsonContext.Default.SavedDeckDto))!;
-            Assert.Equal(Unit, saved.UnitId);
-            Assert.Equal("B", saved.Colors);
-            Assert.Equal("standard", saved.Format);
-        }
-        using (var again = await client.PutAsync($"/api/saved-decks/{Unit}", JsonContent.Create(new SaveDeckRequest(null, [new("Viscera Seer", 4), new("Plains", 56)]), ContractsJsonContext.Default.SaveDeckRequest)))
-            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
-
-        var list = await client.GetFromJsonAsync("/api/saved-decks?lang=en", ContractsJsonContext.Default.IReadOnlyListSavedDeckDto);
-        var deck = Assert.Single(list!);
-        Assert.Equal([new DeckCardDto("Viscera Seer", 4), new DeckCardDto("Plains", 56)], deck.Cards);
-        Assert.Null(deck.Format);
-
-        using (var unknown = await client.PutAsync("/api/saved-decks/nope-B", JsonContent.Create(new SaveDeckRequest(null, List()), ContractsJsonContext.Default.SaveDeckRequest)))
-            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-
-        using (var delete = await client.DeleteAsync($"/api/saved-decks/{Unit}"))
-            Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
-        Assert.Empty((await client.GetFromJsonAsync("/api/saved-decks", ContractsJsonContext.Default.IReadOnlyListSavedDeckDto))!);
-    }
-}
-
-public class CustomDeckEndpointTests : IClassFixture<ThemedApiFactory>
-{
-    private readonly ThemedApiFactory _factory;
-
-    public CustomDeckEndpointTests(ThemedApiFactory factory)
-    {
-        _factory = factory;
-    }
-
-    private HttpClient Client(bool signedIn = true)
-    {
-        var client = _factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Requested-With", "XMLHttpRequest");
-        if (signedIn) client.DefaultRequestHeaders.Add(TestAuthHandler.Header, "Tester");
-        return client;
-    }
-
-    [Fact]
-    public async Task SignedInUsersBuildDecksFromNothing()
-    {
-        await _factory.EnsureTestUserAsync();
-        using (var anonymous = Client(signedIn: false))
         using (var denied = await anonymous.GetAsync("/api/custom-decks"))
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
 
-        using var client = Client();
+        using var client = Client(signedIn: true);
         CustomDeckDto created;
         using (var post = await client.PostAsync("/api/custom-decks", JsonContent.Create(new SaveCustomDeckRequest("Deck 1", "", [], []), ContractsJsonContext.Default.SaveCustomDeckRequest)))
         {
             Assert.Equal(HttpStatusCode.Created, post.StatusCode);
             created = (await post.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CustomDeckDto))!;
             Assert.Empty(created.Cards);
+            Assert.Null(created.Plan);
         }
 
-        // Card names are made canonical; pins keep only cards of the deck; colors are W U B R G.
+        // Card names are made canonical; pins keep only cards of the deck; colors are W U B R G; the plan comes back as kept, its unknown roles left out.
+        var plan = new DeckPlanDto("Vampires", "aggro", "Drain them.", [new EnginePackageDto("Deaths", ["Viscera Seer"], ["Blood Artist"], "Each sacrifice drains.")], 22,
+            [new CardNoteDto("Blood Artist", ["engine", "nonsense"], "Drains.")]);
         using (var put = await client.PutAsync($"/api/custom-decks/{created.Id}", JsonContent.Create(
-                   new SaveCustomDeckRequest("Vampires", "u", [new("blood artist", 4)], ["Blood Artist", "Doom Blade"]), ContractsJsonContext.Default.SaveCustomDeckRequest)))
+                   new SaveCustomDeckRequest("Vampires", "u", [new("blood artist", 4)], ["Blood Artist", "Doom Blade"], null, plan), ContractsJsonContext.Default.SaveCustomDeckRequest)))
         {
             Assert.Equal(HttpStatusCode.OK, put.StatusCode);
             var saved = (await put.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CustomDeckDto))!;
             Assert.Equal(("Vampires", "U"), (saved.Name, saved.Colors));
             Assert.Equal([new DeckCardDto("Blood Artist", 4)], saved.Cards);
             Assert.Equal(["Blood Artist"], saved.Pinned);
+            Assert.Equal(("aggro", "Drain them.", 22), (saved.Plan!.Pace, saved.Plan.Plan, saved.Plan.Lands));
+            Assert.Equal(["engine"], saved.Plan.Notes.Single().Roles);
+            Assert.Equal(["Blood Artist"], saved.Plan.Engine.Single().Payoffs);
         }
         using (var bad = await client.PutAsync($"/api/custom-decks/{created.Id}", JsonContent.Create(new SaveCustomDeckRequest("", null, null, null), ContractsJsonContext.Default.SaveCustomDeckRequest)))
             Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
 
         var list = await client.GetFromJsonAsync("/api/custom-decks", ContractsJsonContext.Default.IReadOnlyListCustomDeckDto);
-        Assert.Contains(list!, d => d.Id == created.Id && d.Name == "Vampires");
+        Assert.Contains(list!, d => d.Id == created.Id && d.Name == "Vampires" && d.Plan?.Name == "Vampires");
 
         using (var delete = await client.DeleteAsync($"/api/custom-decks/{created.Id}"))
             Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
         Assert.DoesNotContain((await client.GetFromJsonAsync("/api/custom-decks", ContractsJsonContext.Default.IReadOnlyListCustomDeckDto))!, d => d.Id == created.Id);
     }
+}
 
+public class DesignedDecksMigrationTests
+{
     [Fact]
-    public async Task ImportsAPastedDeckList()
+    public async Task ChangedThemeDecksBecomeDecksOfTheirOwn()
     {
-        await _factory.EnsureTestUserAsync();
-        const string list = "About\nName Bolt Control\n\nDeck\n4 A-Lightning Bolt\n2 Doom Blade (M12) 92\n2 doom blade (M12) 92\n1 No Such Card (FDN) 1\n7 Plains (M21) 262\n\nSideboard\n2 Viscera Seer (M11) 118\n";
-        var request = () => JsonContent.Create(new ImportDeckRequest(list, "Deck 2"), ContractsJsonContext.Default.ImportDeckRequest);
-
-        using (var anonymous = Client(signedIn: false))
-        using (var denied = await anonymous.PostAsync("/api/custom-decks/import", request()))
-            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-
-        using var client = Client();
-        using (var post = await client.PostAsync("/api/custom-decks/import", request()))
+        var path = Path.Combine(Path.GetTempPath(), "deckbuilder-migrate-" + Guid.NewGuid().ToString("N") + ".db");
+        try
         {
-            Assert.Equal(HttpStatusCode.Created, post.StatusCode);
-            var result = (await post.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ImportDeckResponse))!;
-            // The list names itself; Arena's rebalanced "A-" card is the paper card; one card on two lines is one entry; basics stay.
-            Assert.Equal("Bolt Control", result.Deck.Name);
-            Assert.Equal([new DeckCardDto("Lightning Bolt", 4), new DeckCardDto("Doom Blade", 4), new DeckCardDto("Plains", 7)], result.Deck.Cards);
-            // Nothing is pinned, so suggestions may still cut cards of an imported deck.
-            Assert.Empty(result.Deck.Pinned);
-            Assert.Equal([new DeckCardDto("Viscera Seer", 2)], result.Sideboard);
-            Assert.Equal([("No Such Card", 1)], result.Unmatched.Select(u => (u.Name, u.Quantity)));
-            Assert.Contains((await client.GetFromJsonAsync("/api/custom-decks", ContractsJsonContext.Default.IReadOnlyListCustomDeckDto))!, d => d.Id == result.Deck.Id);
+            var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={path}").Options;
+            await using (var db = new AppDbContext(options))
+            {
+                await db.GetService<IMigrator>().MigrateAsync("20260925225832_AddCustomDeckFormat");
+                // Guids as EF Core keeps them in SQLite: upper-case text.
+                var user = Guid.NewGuid().ToString().ToUpperInvariant();
+                const string cards = """[{"name":"Plains","copies":60}]""";
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"INSERT INTO Users (Id, Email, DisplayName, CreatedAt, LastLoginAt) VALUES ({user}, 'a@example.com', 'A', '2026-09-01 00:00:00', '2026-09-01 00:00:00')");
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"INSERT INTO SavedDecks (UserId, UnitId, Format, CardsJson, CreatedAt, UpdatedAt) VALUES ({user}, 'typal-cat-WR', 'standard', {cards}, '2026-09-02 00:00:00', '2026-09-03 00:00:00')");
+                await db.Database.MigrateAsync();
+            }
+            await using (var db = new AppDbContext(options))
+            {
+                var deck = await db.CustomDecks.SingleAsync();
+                Assert.Equal(("Saved deck typal-cat-WR", "standard", "[]"), (deck.Name, deck.Format, deck.PinnedJson));
+                Assert.Contains("Plains", deck.CardsJson);
+                Assert.Null(deck.PlanJson);
+                Assert.Equal(new DateTime(2026, 9, 3, 0, 0, 0, DateTimeKind.Utc), deck.UpdatedAt);
+            }
         }
-
-        using (var empty = await client.PostAsync("/api/custom-decks/import", JsonContent.Create(new ImportDeckRequest("", "Deck 3"), ContractsJsonContext.Default.ImportDeckRequest)))
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, empty.StatusCode);
-        using (var unknown = await client.PostAsync("/api/custom-decks/import", JsonContent.Create(new ImportDeckRequest("Deck\n4 Qqq Zzz Wwww\n", "Deck 3"), ContractsJsonContext.Default.ImportDeckRequest)))
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, unknown.StatusCode);
-    }
-
-    [Fact]
-    public async Task EditingADeckAsTextReplacesItsCards()
-    {
-        await _factory.EnsureTestUserAsync();
-        using var client = Client();
-        CustomDeckDto deck;
-        using (var post = await client.PostAsync("/api/custom-decks", JsonContent.Create(
-                   new SaveCustomDeckRequest("Mono black", "b", [new("Blood Artist", 4), new("Viscera Seer", 2)], ["Blood Artist", "Viscera Seer"], "modern"),
-                   ContractsJsonContext.Default.SaveCustomDeckRequest)))
-            deck = (await post.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CustomDeckDto))!;
-
-        using (var saved = await client.PostAsync("/api/custom-decks/import", JsonContent.Create(
-                   new ImportDeckRequest("Deck\n3 Blood Artist\n4 Doom Blade\n", "ignored", deck.Id), ContractsJsonContext.Default.ImportDeckRequest)))
+        finally
         {
-            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-            var result = (await saved.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ImportDeckResponse))!;
-            // The text is the deck's cards now; its name, colors, format and the pins still in it are kept.
-            Assert.Equal((deck.Id, "Mono black", "B", "modern"), (result.Deck.Id, result.Deck.Name, result.Deck.Colors, result.Deck.Format));
-            Assert.Equal([new DeckCardDto("Blood Artist", 3), new DeckCardDto("Doom Blade", 4)], result.Deck.Cards);
-            Assert.Equal(["Blood Artist"], result.Deck.Pinned);
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(path); } catch (IOException) { }
         }
-
-        using (var missing = await client.PostAsync("/api/custom-decks/import", JsonContent.Create(
-                   new ImportDeckRequest("Deck\n4 Doom Blade\n", null, Guid.NewGuid()), ContractsJsonContext.Default.ImportDeckRequest)))
-            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-    }
-
-    [Fact]
-    public async Task CompletingADeckAddsLandsInItsColors()
-    {
-        using var client = Client(signedIn: false);
-        using var response = await client.PostAsync("/api/decks/complete", JsonContent.Create(
-            new CompleteDeckRequest(null, null, null, "en", "B", [new("Wrath of God", 2)]), ContractsJsonContext.Default.CompleteDeckRequest));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var deck = (await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.DeckDto))!;
-        // Black picked, white from Wrath of God, whose pips ask for Plains (the fixture's only basic).
-        Assert.Equal("custom-WB", deck.Id);
-        Assert.Equal("WB", deck.Colors);
-        Assert.Contains(deck.Basics, b => b.Name == "Plains" && b.Count > 0);
-        Assert.Equal(2, deck.Creatures.Concat(deck.Spells).Sum(e => e.Copies));
-    }
-
-    [Fact]
-    public async Task ClaudeNamesCardsTheCardDataThenChecks()
-    {
-        _factory.Claude.Answer = (schema, input) =>
-        {
-            Assert.Contains("The player's chosen cards: Blood Artist", input);
-            Assert.Contains("Spells the player owns in these colors", input);
-            return JsonDocument.Parse("""
-                {"summary":"Sacrifice deck around [[c1]].","picks":[],"keep":[],"flags":[],
-                 "named":[{"name":"doom blade","copies":3,"why":"Removal the deck needs."},
-                          {"name":"Viscera Seer","copies":2,"why":"Fodder."},
-                          {"name":"Lightning Bolt","copies":4,"why":"Red, not in the deck's colors."},
-                          {"name":"No Such Card","copies":4,"why":"Made up."}]}
-                """).RootElement;
-        };
-        using var client = Client(signedIn: false);
-        var request = new ImproveRequest("4 Blood Artist\n4 Viscera Seer\n4 Doom Blade", null, null, "en", "custom-B", [new("Blood Artist", 4)],
-            new WildcardsDto(0, 0, 0, 0), 3, Keep: ["Blood Artist"]);
-        using var message = await client.PostAsync("/api/decks/improve", JsonContent.Create(request, ContractsJsonContext.Default.ImproveRequest));
-        Assert.Equal(HttpStatusCode.OK, message.StatusCode);
-        var response = (await message.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ImproveResponse))!;
-        // Room in the deck: the engine's additions cut nothing.
-        var seer = Assert.Single(response.Additions, a => a.Card.Name == "Viscera Seer");
-        Assert.Empty(seer.Cuts);
-        Assert.Equal("running", response.ReviewStatus);
-
-        AiJobDto job;
-        do
-        {
-            await Task.Delay(50);
-            job = (await client.GetFromJsonAsync($"/api/ai/jobs/{response.JobId}", ContractsJsonContext.Default.AiJobDto))!;
-        }
-        while (job.Status == "running");
-        Assert.Equal("done", job.Status);
-        var review = job.Review!;
-        var blade = Assert.Single(review.Picks);
-        Assert.Equal(("Doom Blade", 3, "n1"), (blade.Addition.Card.Name, blade.Addition.Copies, blade.Addition.Id));
-        Assert.Equal("Removal the deck needs.", blade.Why);
-        Assert.Equal(["Lightning Bolt", "No Such Card"], review.Dropped!.Order());
-        // Three cards to add: the Seer did not fit after the Blade, so it stays on offer (under its id on the engine's list) as it could come in alone.
-        var seerOffer = Assert.Single(review.Others!);
-        Assert.Equal(("Viscera Seer", 2, seer.Id, "Fodder."), (seerOffer.Addition.Card.Name, seerOffer.Addition.Copies, seerOffer.Addition.Id, seerOffer.Why));
     }
 }

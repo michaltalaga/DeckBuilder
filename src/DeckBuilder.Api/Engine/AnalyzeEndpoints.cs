@@ -4,59 +4,30 @@ using DeckBuilder.Contracts;
 using DeckBuilder.Core.Csv;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
-using DeckBuilder.Core.Workflow;
 
 namespace DeckBuilder.Api.Engine;
 
 /// <summary>
-/// The engine behind the API: take the cards (collection text, or stored collections of the signed-in user),
-/// match them, score every archetype and build the decks.
+/// The cards a request names: collection text, or the stored collections of the signed-in user, matched against the card index. Decks
+/// are built from the same source.
 /// </summary>
 public static class AnalyzeEndpoints
 {
     public const int MaxTextChars = 2_000_000;
-    public const int DefaultEager = 12;
-    public const int MaxEager = 64;
 
     public static IEndpointRouteBuilder MapAnalyzeEndpoints(this IEndpointRouteBuilder app)
     {
+        // What the cards of the source matched; the app keeps the source and builds decks from it.
         app.MapPost("/api/decks/analyze", async (AnalyzeRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
             var (parsed, error) = await SourceAsync(request.Text, request.Provider, request.CollectionIds, user, collections, ct);
             if (error is not null || parsed is null) return error ?? Results.Problem(statusCode: StatusCodes.Status400BadRequest);
-
             var lang = DeckMapper.ParseLang(request.Lang);
-            var format = ParseFormat(request.Format);
             var version = host.Manifest!.Version;
             if (parsed.Error is not null)
                 return Results.Json(DeckMapper.Failed(version, lang, parsed), ContractsJsonContext.Default.AnalyzeResponse);
-
-            var collection = Match(host, parsed);
-            var engine = new DeckEngine(host.Index!);
-            var eager = Math.Clamp(request.Eager ?? DefaultEager, 0, MaxEager);
-            var result = engine.AnalyzeAll(collection, format, eager);
-            return Results.Json(DeckMapper.ToResponse(version, lang, parsed, collection, result, host.Index!), ContractsJsonContext.Default.AnalyzeResponse);
-        }).AddEndpointFilter<RequireXhrHeaderFilter>();
-
-        app.MapPost("/api/decks/build", async (BuildRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, CancellationToken ct) =>
-        {
-            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
-            if (string.IsNullOrEmpty(request.UnitId)) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "unitId is required.");
-            var (parsed, error) = await SourceAsync(request.Text, request.Provider, request.CollectionIds, user, collections, ct);
-            if (error is not null || parsed is null) return error ?? Results.Problem(statusCode: StatusCodes.Status400BadRequest);
-            if (parsed.Error is not null) return Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: parsed.Error);
-
-            var lang = DeckMapper.ParseLang(request.Lang);
-            var format = ParseFormat(request.Format);
-            var engine = new DeckEngine(host.Index!);
-            var unit = engine.Units.FirstOrDefault(u => string.Equals(u.Id, request.UnitId, StringComparison.Ordinal));
-            if (unit is null) return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Unknown deck.");
-            var collection = Match(host, parsed);
-            var feasibility = engine.Score(unit, collection, format);
-            if (!feasibility.PassesGate) return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "This deck cannot be built from the collection.");
-            var deck = engine.Build(feasibility, format);
-            return Results.Json(DeckMapper.ToDeck(deck, host.Index!, lang), ContractsJsonContext.Default.DeckDto);
+            return Results.Json(DeckMapper.ToResponse(version, lang, parsed, Match(host, parsed)), ContractsJsonContext.Default.AnalyzeResponse);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
         return app;

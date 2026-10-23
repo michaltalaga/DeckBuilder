@@ -48,8 +48,7 @@ public class IndexBinaryTests
         Assert.Equal(doc.FaceName, back.FaceName);
         Assert.Equal(doc.FaceCost, back.FaceCost);
         Assert.Equal(doc.FaceType, back.FaceType);
-        Assert.Equal(doc.TagOff, back.TagOff);
-        Assert.Equal(doc.TagVal, back.TagVal);
+        Assert.Equal(doc.ArenaRarity, back.ArenaRarity);
     }
 
     [Fact]
@@ -79,17 +78,42 @@ public class IndexBinaryTests
             FaceName = ["Fire", "Ice"],
             FaceCost = ["{1}{R}", "{1}{U}"],
             FaceType = ["Instant", "Instant"],
-            TagOff = [0, 1, 1, 3],
-            TagVal = [IndexDocument.EncodeTag(5, 3, 1), IndexDocument.EncodeTag(27, 1023, 3), IndexDocument.EncodeTag(0, 0, 2)],
+            ArenaRarity = [-1, 0, 3],
         };
         var back = IndexBinary.Read(IndexBinary.Write(doc));
         Assert.Equal(doc.Power, back.Power);
         Assert.Equal(doc.Toughness, back.Toughness);
         Assert.Equal(doc.Rank, back.Rank);
         Assert.Equal(doc.Legal, back.Legal);
-        Assert.Equal(doc.TagVal, back.TagVal);
+        Assert.Equal(doc.ArenaRarity, back.ArenaRarity);
         Assert.Equal(doc.Number, back.Number);
         Assert.Equal(doc.FaceOff, back.FaceOff);
+    }
+
+    [Fact]
+    public async Task ReadsIndexesWrittenWithTheTagAndRatingColumns()
+    {
+        // Format 3 had tags (offsets, values) and ratings (rating, fit keys, fit) before the Arena rarity, the last column.
+        var doc = await FixtureDocumentAsync();
+        var arena = doc.ArenaRarity;
+        doc.ArenaRarity = [];
+        var current = IndexBinary.Write(doc);
+        using var old = new MemoryStream();
+        old.Write(current, 0, 4);
+        old.Write(BitConverter.GetBytes(3));
+        // Everything up to the empty Arena rarity column (one byte: its length), then the five old columns, empty, then the Arena rarity.
+        old.Write(current, 8, current.Length - 9);
+        old.Write(new byte[] { 0, 0, 0, 0, 0 });
+        using (var w = new BinaryWriter(old, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            w.Write7BitEncodedInt(arena.Length);
+            foreach (var v in arena) w.Write7BitEncodedInt((v << 1) ^ (v >> 31));
+        }
+
+        var back = IndexBinary.Read(old.ToArray());
+        Assert.Equal(doc.Name, back.Name);
+        Assert.Equal(doc.FaceType, back.FaceType);
+        Assert.Equal(arena, back.ArenaRarity);
     }
 
     [Fact]

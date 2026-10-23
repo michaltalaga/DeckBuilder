@@ -58,7 +58,6 @@ public sealed class ScryfallCard
     public string[]? Colors { get; set; }
     public string[]? ColorIdentity { get; set; }
     public string[]? ProducedMana { get; set; }
-    public string[]? Keywords { get; set; }
     public Dictionary<string, string>? Legalities { get; set; }
     public string Rarity { get; set; } = "";
     public int? EdhrecRank { get; set; }
@@ -75,39 +74,9 @@ public sealed class ScryfallCard
     public int? ArenaId { get; set; }
 }
 
-public sealed class ScryfallTagHeader
-{
-    public string Id { get; set; } = "";
-    public string Slug { get; set; } = "";
-    public string? Label { get; set; }
-    public string? Type { get; set; }
-    public string[]? ParentIds { get; set; }
-    public string[]? ChildIds { get; set; }
-}
-
-public sealed class ScryfallTagging
-{
-    public string? OracleId { get; set; }
-    public string? IllustrationId { get; set; }
-    public string? Weight { get; set; }
-}
-
-public sealed class ScryfallTag
-{
-    public string Id { get; set; } = "";
-    public string Slug { get; set; } = "";
-    public string? Label { get; set; }
-    public string? Type { get; set; }
-    public string[]? ParentIds { get; set; }
-    public string[]? ChildIds { get; set; }
-    public ScryfallTagging[]? Taggings { get; set; }
-}
-
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(BulkDataList))]
 [JsonSerializable(typeof(ScryfallCard))]
-[JsonSerializable(typeof(ScryfallTag))]
-[JsonSerializable(typeof(ScryfallTagHeader))]
 public partial class ScryfallJsonContext : JsonSerializerContext
 {
 }

@@ -50,36 +50,16 @@ export default function CardDialog({ entry, onClose }: { entry: EntryDto | null;
           <p className="muted small">
             ×{entry.copies} ({entry.owned} {t('card.owned')})
           </p>
-          {entry.role ? (
-            <h3 className="subtitle mt-3">
-              {t('card.role')}: {t('role.' + entry.role)}
-            </h3>
-          ) : (
-            <div className="mt-3" />
+          {entry.roles.length > 0 && (
+            <div className="wrap gap-1 mt-3">
+              {entry.roles.map((r) => (
+                <span key={r} className="role-chip">
+                  {t('role.' + r)}
+                </span>
+              ))}
+            </div>
           )}
-          <p>{entry.reason}</p>
-          {entry.picks.length > 0 && (
-            <>
-              <h3 className="subtitle mt-3">{t('card.picks')}</h3>
-              <ol className="picks">
-                {entry.picks.map((p, i) => (
-                  <li key={i}>{p}</li>
-                ))}
-              </ol>
-            </>
-          )}
-          {entry.tags.length > 0 && (
-            <>
-              <h3 className="subtitle mt-3">{t('card.tags')}</h3>
-              <div className="wrap gap-1">
-                {entry.tags.map((tag, i) => (
-                  <span key={i} className="chip chip-default chip-outlined" title={tag.provenance}>
-                    {tag.name}
-                  </span>
-                ))}
-              </div>
-            </>
-          )}
+          {entry.why && <p className="mt-2">{entry.why}</p>}
         </div>
       )}
     </dialog>

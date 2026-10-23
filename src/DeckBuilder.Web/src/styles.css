@@ -217,16 +217,6 @@ code {
   font-family: ui-monospace, Menlo, Consolas, monospace;
 }
 
-.ellipsis {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.warning-text {
-  color: var(--warning);
-}
-
 .center {
   display: flex;
   justify-content: center;
@@ -781,70 +771,6 @@ a.btn {
   background: #9ca3af;
 }
 
-/* Deck list */
-.deck-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  cursor: pointer;
-  transition:
-    transform 0.12s ease,
-    box-shadow 0.12s ease;
-  margin-bottom: 8px;
-}
-
-.deck-card:active {
-  transform: scale(0.985);
-}
-
-.deck-card-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.deck-card-title {
-  font-weight: 600;
-  font-size: 1rem;
-}
-
-.score-ring {
-  --p: 0;
-  flex: none;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: conic-gradient(var(--primary) calc(var(--p) * 1%), var(--surface-2) 0);
-}
-
-.score-ring > span {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--surface);
-  display: grid;
-  place-items: center;
-  font-weight: 600;
-  font-size: 0.9rem;
-}
-
-.variants {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: -2px 4px 12px;
-}
-
-.miss {
-  opacity: 0.85;
-  margin-bottom: 8px;
-}
-
 /* Card rows and the card dialog */
 .card-row {
   display: flex;
@@ -949,26 +875,6 @@ a.btn {
   font-size: 0.9rem;
 }
 
-/* Feasibility bars */
-.bar-row {
-  margin-bottom: 4px;
-}
-
-.bar-label {
-  width: 5.5em;
-  font-size: 0.8rem;
-}
-
-.bar-track {
-  flex: 1;
-}
-
-.bar-value {
-  width: 3em;
-  text-align: right;
-  font-size: 0.8rem;
-}
-
 /* Mana curve */
 .curve {
   display: flex;
@@ -998,14 +904,10 @@ a.btn {
 }
 
 .curve-bar {
-  width: 45%;
+  width: 60%;
   min-height: 2px;
   border-radius: 4px 4px 0 0;
   background: var(--primary);
-}
-
-.curve-bar.target {
-  background: var(--surface-2);
 }
 
 .curve-label {
@@ -1270,10 +1172,6 @@ a.btn {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
-}
-
-.deck-search {
-  flex: 1 1 240px;
 }
 
 .search-box:focus-within {
@@ -1886,11 +1784,6 @@ fieldset.field > legend {
   --rarity: var(--success);
 }
 
-.gain {
-  color: var(--success);
-  font-weight: 700;
-}
-
 /* Suggestions as swaps: what goes out, what comes in, and the button making that one change. */
 .swap {
   padding: 10px 6px;
@@ -1973,27 +1866,78 @@ fieldset.field > legend {
   }
 }
 
-.addition-why,
-.addition-flag {
+.addition-why {
   display: block;
   margin-top: 3px;
   font-size: 0.85rem;
   line-height: 1.3;
-}
-
-.addition-why {
   color: var(--primary);
-}
-
-.addition-flag {
-  color: var(--warning);
 }
 
 .review {
   border-color: var(--primary);
 }
 
-/* Decks page: the user's changed decks */
+/* Decks page: the request box, Claude's deck ideas, the user's decks */
+.build-request {
+  min-height: 3.2em;
+  resize: vertical;
+}
+
+.idea {
+  margin-bottom: 8px;
+}
+
+/* A deck's plan: how it wins, and its engine package by package */
+.plan .subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.engine {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.engine-package {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.engine-package:first-child {
+  border-top: 0;
+}
+
+.engine-name {
+  font-weight: 600;
+}
+
+.engine-cards {
+  font-size: 0.9rem;
+}
+
+/* What a card does in a deck */
+.role-chip {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.swap-made {
+  opacity: 0.55;
+}
+
+/* Decks page: the user's decks */
 .saved-deck {
   display: flex;
   align-items: center;

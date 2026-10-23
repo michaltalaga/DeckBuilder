@@ -49,11 +49,11 @@ public class CollectionCard
     public string? PrintingId { get; set; }
 }
 
-/// <summary>A guide or review Claude wrote, stored by the hash of everything it was written from, and shared by every user.</summary>
+/// <summary>An answer Claude wrote (a guide, a deck, suggestions, deck ideas), stored by the hash of everything it was written from, and shared by every user.</summary>
 public class AiAnswer
 {
     public string Key { get; set; } = "";
-    /// <summary>"guide" or "review".</summary>
+    /// <summary>"guide", "build", "suggest" or "ideas".</summary>
     public string Kind { get; set; } = "";
     /// <summary>The user it was written for (the daily limit counts these); null when written without sign-in.</summary>
     public Guid? UserId { get; set; }
@@ -61,22 +61,9 @@ public class AiAnswer
     public DateTime CreatedAt { get; set; }
 }
 
-/// <summary>A deck the user changed and kept: its full list (JSON of name and copies), one per theme unit.</summary>
-public class SavedDeck
-{
-    public int Id { get; set; }
-    public Guid UserId { get; set; }
-    public User User { get; set; } = null!;
-    public string UnitId { get; set; } = "";
-    public string? Format { get; set; }
-    public string CardsJson { get; set; } = "";
-    public DateTime CreatedAt { get; set; }
-    public DateTime UpdatedAt { get; set; }
-}
-
 /// <summary>
-/// A deck the user builds card by card, from nothing: its name, the colors picked on top of the cards' own, the chosen cards
-/// (JSON of name and copies; the engine adds the mana base) and the pinned cards suggestions never cut (JSON list of names).
+/// A deck the user keeps, built by Claude or card by card: its name, the colors picked on top of the cards' own, its cards (JSON of name
+/// and copies, lands too), the pinned cards suggestions never take out (JSON list of names) and Claude's plan for it (JSON, or null).
 /// </summary>
 public class CustomDeck
 {
@@ -89,6 +76,8 @@ public class CustomDeck
     public string Format { get; set; } = "";
     public string CardsJson { get; set; } = "[]";
     public string PinnedJson { get; set; } = "[]";
+    /// <summary>Claude's plan: name, pace, how it wins, its engine, land count and a note per card (DeckPlanDto); null until one is written.</summary>
+    public string? PlanJson { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 }

@@ -5,43 +5,24 @@ using DeckBuilder.Core.Index;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 using DeckBuilder.DataBuild.Build;
-using DeckBuilder.DataBuild.Config;
-using DeckBuilder.DataBuild.Tagging;
-using DeckBuilder.DataBuild.Themes;
 
 namespace DeckBuilder.Core.Tests;
 
-public static class TestPaths
+/// <summary>A small index of hand-written cards, with their rules text as the API and the CLI load it.</summary>
+public sealed record TestIndex(CardIndex Index, CardTexts Texts)
 {
-    public static string ConfigDir { get; } = Find();
-
-    private static string Find()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var candidate = Path.Combine(dir.FullName, "config");
-            if (File.Exists(Path.Combine(candidate, "tags.yaml"))) return candidate;
-            dir = dir.Parent;
-        }
-        throw new DirectoryNotFoundException("config folder not found above " + AppContext.BaseDirectory);
-    }
+    public Card this[string name] => Index.Cards.Single(c => c.Name == name);
 }
 
-/// <summary>Builds small indexes from hand-written cards, tagged with the real rules from config/tags.yaml.</summary>
+/// <summary>Builds small indexes from hand-written cards.</summary>
 public static class Synthetic
 {
-    private static readonly Lazy<CompiledConfig> ConfigLazy = new(() => ConfigLoader.Load(TestPaths.ConfigDir));
-
-    public static CompiledConfig Config => ConfigLazy.Value;
-
     public static ProcessedCard Card(
         string name,
         string cost,
         string typeLine,
         string oracle = "",
         string? identity = null,
-        string[]? keywords = null,
         int power = -1,
         int toughness = -1,
         int rank = 0,
@@ -50,17 +31,21 @@ public static class Synthetic
         string number = "1",
         FaceData[]? faces = null,
         Layout layout = Layout.Normal,
-        int? effectiveMv = null)
+        int? effectiveMv = null,
+        Rarity rarity = Rarity.Common,
+        bool onArena = true,
+        int legal = -1)
     {
         var mc = ManaCost.Parse(cost);
         var colors = mc.Colors;
         var types = TypeLineParser.ParseTypes(typeLine);
-        keywords ??= [];
-        if (keywords.Contains("Changeling")) types |= CardType.Changeling;
         if (layout is Layout.Transform or Layout.ModalDfc) types |= CardType.HasBackFace;
         var faceList = faces ?? [new FaceData { Name = name, ManaCost = cost, TypeLine = typeLine, OracleText = oracle, Power = power, Toughness = toughness, Colors = colors }];
-        var legal = 0;
-        foreach (var f in Formats.All) legal |= Formats.LegalBit(f);
+        if (legal < 0)
+        {
+            legal = 0;
+            foreach (var f in Formats.All) legal |= Formats.LegalBit(f);
+        }
         return new ProcessedCard
         {
             OracleId = StableGuid("oracle:" + name),
@@ -74,17 +59,17 @@ public static class Synthetic
             Identity = identity is null ? colors : Colors.Parse(identity == "C" ? "" : identity),
             Produced = Colors.Parse(produced),
             LegalityMask = legal,
-            Rarity = Rarity.Common,
+            Rarity = rarity,
             Power = power,
             Toughness = toughness,
             EdhrecRank = rank,
             Layout = layout,
             Faces = faceList,
-            Keywords = keywords,
             CanonicalPrintingId = StableGuid("printing:" + name),
             Set = set,
             CollectorNumber = number,
             ImageSmall = null,
+            ArenaRarity = onArena ? (int)rarity : -1,
         };
     }
 
@@ -97,58 +82,17 @@ public static class Synthetic
         Card("Forest", "", "Basic Land — Forest", "({T}: Add {G}.)", identity: "C", produced: "G"),
     ];
 
-    /// <summary>Theme thresholds scaled down to hand-written pools of a dozen cards.</summary>
-    public static ThemeSettings SmallPoolThemes { get; } = new()
-    {
-        MinMembers = 2,
-        MinPayoffs = 1,
-        DeckMembers = 3,
-        DeckPayoffs = 2,
-        MemberQuota = 4,
-        TribeQuota = 6,
-        PayoffQuota = 2,
-    };
+    /// <summary>The cards (and the five basics) written into an index document and loaded, as the data build writes them.</summary>
+    public static CardIndex Index(params ProcessedCard[] cards) => Build(cards).Index;
 
-    /// <summary>Tags the cards with the real rules and themes, writes them into an index document and loads it.</summary>
-    public static CardIndex Index(params ProcessedCard[] cards) => Index(SmallPoolThemes, cards);
-
-    public static CardIndex Index(ThemeSettings themeSettings, params ProcessedCard[] cards)
+    /// <summary>The index of the cards with their rules text, in the index's card order.</summary>
+    public static TestIndex Build(params ProcessedCard[] cards)
     {
         var all = cards.Concat(Basics()).OrderBy(c => c.Name, StringComparer.Ordinal).ToList();
-        var tagger = new RuleTagger(Config.CompiledRules);
-        foreach (var card in all)
-        {
-            card.Tags.Clear();
-            var seen = new HashSet<int>();
-            foreach (var rule in tagger.Evaluate(card.ToTaggable()))
-                if (seen.Add(rule.TagId)) card.Tags.Add(new TagHit(rule.TagId, rule.Id, TagSource.Rule));
-        }
-        var themes = ThemeBuilder.Build(all, Config, tagger: null, themeSettings);
-        var meta = new IndexMeta
-        {
-            Version = "test",
-            Tags = [.. Config.Tags, .. themes.Tags],
-            Rules = [.. Config.Rules, .. themes.Rules],
-            Formats = Formats.Keys,
-            Archetypes = [.. Config.Archetypes, .. themes.Archetypes],
-            Settings = Config.Settings,
-            CardCount = all.Count,
-        };
-        // Loading sets per-index state on the archetypes (fit columns): give every index its own copy, as the JSON meta does.
-        meta = System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta), IndexJsonContext.Default.IndexMeta)!;
-        var doc = IndexWriter.ToDocument(all, Config.Archetypes.Select(a => a.Id).ToArray());
+        var meta = new IndexMeta { Version = "test", Formats = Formats.Keys, CardCount = all.Count };
+        var doc = IndexWriter.ToDocument(all);
         doc.Version = "test";
-        return CardIndex.Build(doc, meta);
-    }
-
-    /// <summary>Rates the card: <paramref name="rating"/> overall, the given archetype fits, <paramref name="otherFit"/> for every other archetype.</summary>
-    public static ProcessedCard Rated(this ProcessedCard card, int rating, int otherFit, params (string Archetype, int Fit)[] fit)
-    {
-        var fits = Config.Archetypes.ToDictionary(a => a.Id, _ => otherFit, StringComparer.Ordinal);
-        foreach (var (archetype, value) in fit) fits[archetype] = value;
-        card.Rating = rating;
-        card.Fit = fits;
-        return card;
+        return new TestIndex(CardIndex.Build(doc, meta), IndexWriter.Texts(all));
     }
 
     public static List<CollectionRow> Rows(params (string Name, int Qty)[] cards)

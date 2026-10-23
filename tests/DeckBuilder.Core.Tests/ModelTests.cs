@@ -43,19 +43,16 @@ public class ManaCostTests
 public class TypeLineTests
 {
     [Fact]
-    public void ParsesTypesAndSubtypes()
+    public void ParsesTypes()
     {
         var types = TypeLineParser.ParseTypes("Legendary Artifact Creature — Golem Construct");
         Assert.Equal(CardType.Legendary | CardType.Artifact | CardType.Creature, types);
-        Assert.Equal(new[] { "Golem", "Construct" }, TypeLineParser.ParseSubtypes("Legendary Artifact Creature — Golem Construct"));
     }
 
     [Fact]
-    public void UsesTheFrontFaceForTypesButUnionsSubtypes()
+    public void UsesTheFrontFaceForTypes()
     {
-        var line = "Creature — Human Knight // Sorcery — Adventure";
-        Assert.Equal(CardType.Creature, TypeLineParser.ParseTypes(line));
-        Assert.Equal(new[] { "Human", "Knight", "Adventure" }, TypeLineParser.ParseSubtypes(line));
+        Assert.Equal(CardType.Creature, TypeLineParser.ParseTypes("Creature — Human Knight // Sorcery — Adventure"));
     }
 
     [Fact]

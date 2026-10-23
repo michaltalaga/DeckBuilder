@@ -20,8 +20,6 @@ public class AppDbContext : DbContext
 
     public DbSet<AiAnswer> AiAnswers => Set<AiAnswer>();
 
-    public DbSet<SavedDeck> SavedDecks => Set<SavedDeck>();
-
     public DbSet<CustomDeck> CustomDecks => Set<CustomDeck>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
@@ -57,16 +55,6 @@ public class AppDbContext : DbContext
             answer.Property(a => a.Kind).HasMaxLength(20).IsRequired();
             answer.Property(a => a.Json).IsRequired();
             answer.HasIndex(a => new { a.UserId, a.CreatedAt });
-        });
-
-        modelBuilder.Entity<SavedDeck>(deck =>
-        {
-            deck.HasKey(d => d.Id);
-            deck.Property(d => d.UnitId).HasMaxLength(100).IsRequired();
-            deck.Property(d => d.Format).HasMaxLength(20);
-            deck.Property(d => d.CardsJson).IsRequired();
-            deck.HasIndex(d => new { d.UserId, d.UnitId }).IsUnique();
-            deck.HasOne(d => d.User).WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<CustomDeck>(deck =>

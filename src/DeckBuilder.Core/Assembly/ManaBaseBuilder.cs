@@ -1,150 +1,149 @@
-using DeckBuilder.Core.Archetypes;
-using DeckBuilder.Core.Feasibility;
-using DeckBuilder.Core.Index;
 using DeckBuilder.Core.Model;
-using DeckBuilder.Core.Workflow;
 
 namespace DeckBuilder.Core.Assembly;
 
-public sealed class ManaBase
+/// <summary>The lands of a mana base: owned nonbasic lands, and basic lands by color.</summary>
+public sealed record ManaBase(IReadOnlyList<(Card Card, int Copies)> Nonbasics, IReadOnlyDictionary<Color, int> Basics)
 {
-    public required List<DeckEntry> Nonbasics { get; init; }
-    public required Dictionary<Color, int> Basics { get; init; }
-    public required int[] Sources { get; init; }
-    public required List<DeckWarning> Warnings { get; init; }
+    public int Count => Nonbasics.Sum(x => x.Copies) + Basics.Values.Sum();
+}
+
+/// <summary>How a mana base is picked.</summary>
+public sealed record ManaSettings
+{
+    public static readonly ManaSettings Default = new();
+
+    /// <summary>Every color the spells use gets at least this many sources, taken from the color with the most.</summary>
+    public int MinSourcesPerColor { get; init; } = 3;
+    /// <summary>Nonbasic lands never fill the last N land slots, so basics keep colors honest.</summary>
+    public int NonbasicReserve { get; init; } = 4;
+    public double EnterTappedPenalty { get; init; } = 1.0;
+    /// <summary>Most lands that always enter tapped.</summary>
+    public int MaxTappedLands { get; init; } = 5;
 }
 
 /// <summary>Picks owned nonbasic lands and splits the remaining land slots into basics by colored pip counts.</summary>
 public static class ManaBaseBuilder
 {
-    public static ManaBase Build(AnalysisUnit unit, CandidatePool pool, IReadOnlyList<DeckEntry> spells, int landCount, AssemblySettings settings, CardIndex index)
+    /// <summary>
+    /// The lands for <paramref name="landCount"/> slots of a deck in <paramref name="colors"/>: owned lands making two or more of its
+    /// colors (the most colors first, few that enter tapped, never the last <see cref="ManaSettings.NonbasicReserve"/> slots), then basics
+    /// split by the colored pips of <paramref name="spells"/> and moved, one at a time, to the colors short of the sources their most
+    /// demanding spell wants (<see cref="WantedSources"/>), from the colors with the most to spare. Any number of colors.
+    /// </summary>
+    /// <param name="lands">Nonbasic lands the deck may play and how many copies of each (owned, at most 4).</param>
+    /// <param name="tappedInDeck">Copies of lands entering tapped the deck plays already: they count toward the cap.</param>
+    /// <param name="produces">The colors a land gives the deck (its mana, and the basics it fetches); its listed mana when null.</param>
+    public static ManaBase Build(Color colors, IReadOnlyList<(Card Card, int Copies)> spells, IEnumerable<(Card Card, int Copies)> lands, int landCount,
+        Func<Card, bool> entersTapped, int tappedInDeck = 0, Func<Card, Color>? produces = null, ManaSettings? settings = null)
     {
-        var colors = unit.Colors;
-        var archetype = unit.Archetype;
-        index.TryGetTagId(TagKeys.EntersTapped, out var entersTapped);
-
-        var scored = new List<(Candidate Candidate, double Score, bool Tapped, bool Preferred)>();
-        foreach (var c in pool.Lands)
+        settings ??= ManaSettings.Default;
+        produces ??= card => card.Produced;
+        var colorCount = Colors.Count(colors);
+        var scored = new List<(Card Card, int Copies, double Score, bool Tapped)>();
+        foreach (var (card, copies) in lands)
         {
-            var card = c.Card;
-            var produced = Colors.Count(card.Produced & colors);
-            var preferred = archetype.LandPreference is { } pref && pref.Matches(card);
-            var eligible = preferred || (unit.ColorCount >= 2 && produced >= 2);
-            if (!eligible) continue;
-            var score = 2.0 * produced + (preferred ? archetype.LandPreferenceBonus : 0);
-            var tapped = entersTapped >= 0 && card.HasTag(entersTapped);
-            if (tapped) score -= settings.EnterTappedPenalty;
-            scored.Add((c, score, tapped, preferred));
+            if (!card.IsLand || card.IsBasicLand || copies <= 0 || !Colors.IsSubsetOf(card.Identity, colors)) continue;
+            var produced = Colors.Count(produces(card) & colors);
+            if (colorCount < 2 || produced < 2) continue;
+            var tapped = entersTapped(card);
+            scored.Add((card, copies, 2.0 * produced - (tapped ? settings.EnterTappedPenalty : 0), tapped));
         }
 
         // Tapped duals beat basics on colors but slow the deck down: past the cap, basics take the slot.
-        var maxTapped = archetype.Lands.MaxTapped >= 0 ? archetype.Lands.MaxTapped : settings.MaxTappedLands;
-        var tappedCopies = 0;
-
-        var nonbasics = new List<DeckEntry>();
+        var tappedCopies = tappedInDeck;
+        var nonbasics = new List<(Card Card, int Copies)>();
         var nonbasicCopies = 0;
         var limit = Math.Max(0, landCount - settings.NonbasicReserve);
-        foreach (var (candidate, score, tapped, preferred) in scored
+        foreach (var (card, copies, _, tapped) in scored
                      .OrderByDescending(s => s.Score)
-                     .ThenBy(s => s.Candidate.Card.PopularityKey)
-                     .ThenBy(s => s.Candidate.Card.Name, StringComparer.Ordinal))
+                     .ThenBy(s => s.Card.PopularityKey)
+                     .ThenBy(s => s.Card.Name, StringComparer.Ordinal))
         {
             if (nonbasicCopies >= limit) break;
-            var take = Math.Min(candidate.MaxCopies, limit - nonbasicCopies);
-            if (tapped && !preferred) take = Math.Min(take, maxTapped - tappedCopies);
+            var take = Math.Min(copies, limit - nonbasicCopies);
+            if (tapped) take = Math.Min(take, settings.MaxTappedLands - tappedCopies);
             if (take <= 0) continue;
-            if (tapped && !preferred) tappedCopies += take;
-            var entry = new DeckEntry
-            {
-                Card = candidate.Card,
-                Owned = candidate.Owned,
-                Role = DeckRole.Land,
-                Fit = candidate.Fit,
-                Hits = candidate.Hits,
-                LandScore = score,
-            };
-            entry.Copies = take;
-            nonbasics.Add(entry);
+            if (tapped) tappedCopies += take;
+            nonbasics.Add((card, take));
             nonbasicCopies += take;
         }
 
-        var basicsTotal = landCount - nonbasicCopies;
+        var basicsTotal = Math.Max(0, landCount - nonbasicCopies);
         var pips = new double[5];
-        var doublePip = new bool[5];
-        foreach (var e in spells)
-        {
-            for (var i = 0; i < 5; i++)
-            {
-                pips[i] += e.Copies * e.Card.Cost.PipWeights[i];
-                if (e.Card.Cost.MonoPips[i] >= 2) doublePip[i] = true;
-            }
-        }
-        var unitColors = Colors.Each(colors).ToArray();
-        var pipSum = 0.0;
-        foreach (var c in unitColors) pipSum += pips[Colors.IndexOf(c)];
+        foreach (var (card, copies) in spells)
+            for (var i = 0; i < 5; i++) pips[i] += copies * card.Cost.PipWeights[i];
+        var deckColors = Colors.Each(colors).ToArray();
+        var pipSum = deckColors.Sum(c => pips[Colors.IndexOf(c)]);
 
         var basics = new Dictionary<Color, int>();
-        if (unitColors.Length > 0)
+        if (deckColors.Length == 0)
         {
-            var exact = new double[unitColors.Length];
-            var counts = new int[unitColors.Length];
-            var assigned = 0;
-            for (var k = 0; k < unitColors.Length; k++)
-            {
-                var share = pipSum > 0 ? pips[Colors.IndexOf(unitColors[k])] / pipSum : 1.0 / unitColors.Length;
-                exact[k] = basicsTotal * share;
-                counts[k] = (int)Math.Floor(exact[k]);
-                assigned += counts[k];
-            }
-            var order = Enumerable.Range(0, unitColors.Length).OrderByDescending(k => exact[k] - counts[k]).ThenBy(k => k).ToArray();
-            for (var r = 0; r < basicsTotal - assigned; r++) counts[order[r % unitColors.Length]]++;
-
-            // Floor: every used color gets a minimum number of sources, taken from the richest color.
-            var sourcesOf = new int[unitColors.Length];
-            for (var k = 0; k < unitColors.Length; k++) sourcesOf[k] = counts[k] + NonbasicSources(nonbasics, unitColors[k]);
-            for (var k = 0; k < unitColors.Length; k++)
-            {
-                var used = pips[Colors.IndexOf(unitColors[k])] > 0;
-                while (used && sourcesOf[k] < settings.MinSourcesPerColor)
-                {
-                    var donor = -1;
-                    for (var d = 0; d < unitColors.Length; d++)
-                    {
-                        if (d == k || counts[d] == 0) continue;
-                        if (sourcesOf[d] - 1 < settings.MinSourcesPerColor) continue;
-                        if (donor < 0 || counts[d] > counts[donor]) donor = d;
-                    }
-                    if (donor < 0) break;
-                    counts[donor]--;
-                    sourcesOf[donor]--;
-                    counts[k]++;
-                    sourcesOf[k]++;
-                }
-            }
-            for (var k = 0; k < unitColors.Length; k++) basics[unitColors[k]] = counts[k];
+            // A colorless deck: any basic casts its spells; Wastes says so.
+            if (basicsTotal > 0) basics[Color.None] = basicsTotal;
+            return new ManaBase(nonbasics, basics);
         }
-
-        var sources = new int[5];
-        for (var i = 0; i < 5; i++)
+        var exact = new double[deckColors.Length];
+        var counts = new int[deckColors.Length];
+        var assigned = 0;
+        for (var k = 0; k < deckColors.Length; k++)
         {
-            var color = Colors.Wubrg[i];
-            sources[i] = basics.GetValueOrDefault(color) + NonbasicSources(nonbasics, color);
+            var share = pipSum > 0 ? pips[Colors.IndexOf(deckColors[k])] / pipSum : 1.0 / deckColors.Length;
+            exact[k] = basicsTotal * share;
+            counts[k] = (int)Math.Floor(exact[k]);
+            assigned += counts[k];
         }
+        var order = Enumerable.Range(0, deckColors.Length).OrderByDescending(k => exact[k] - counts[k]).ThenBy(k => k).ToArray();
+        for (var r = 0; r < basicsTotal - assigned; r++) counts[order[r % deckColors.Length]]++;
 
-        var warnings = new List<DeckWarning>();
-        for (var i = 0; i < 5; i++)
+        // Targets: the sources each color's most demanding spell wants, and a few for any color the spells use at all. A color short of its
+        // target takes a basic from the color with the most to spare, as long as that leaves them two or more apart; past what the lands
+        // can do, the shortfall is shared rather than left to one color.
+        var want = new int[deckColors.Length];
+        var have = new int[deckColors.Length];
+        for (var k = 0; k < deckColors.Length; k++)
         {
-            if (doublePip[i] && (colors & Colors.Wubrg[i]) != 0 && sources[i] < settings.DoublePipSourcesWarning)
-                warnings.Add(new DeckWarning(WarningKind.FewSources, Colors.Wubrg[i].ToString(), sources[i], settings.DoublePipSourcesWarning));
+            var i = Colors.IndexOf(deckColors[k]);
+            if (pips[i] > 0) want[k] = settings.MinSourcesPerColor;
+            foreach (var (card, _) in spells)
+                if (card.Cost.MonoPips[i] > 0) want[k] = Math.Max(want[k], WantedSources(card.Cost.MonoPips[i], CurveMv(card)));
+            have[k] = counts[k] + nonbasics.Where(x => (produces(x.Card) & deckColors[k]) != 0).Sum(x => x.Copies);
         }
-
-        return new ManaBase { Nonbasics = nonbasics, Basics = basics, Sources = sources, Warnings = warnings };
+        for (var moves = 0; moves < 5 * Math.Max(1, basicsTotal); moves++)
+        {
+            var poor = Enumerable.Range(0, deckColors.Length).MaxBy(k => (want[k] - have[k], -k));
+            var givers = Enumerable.Range(0, deckColors.Length).Where(k => counts[k] > 0).ToList();
+            if (givers.Count == 0) break;
+            var r = givers.MinBy(k => (want[k] - have[k], k));
+            if (r == poor || want[poor] - have[poor] <= 0 || (want[poor] - have[poor]) - (want[r] - have[r]) < 2) break;
+            counts[r]--;
+            have[r]--;
+            counts[poor]++;
+            have[poor]++;
+        }
+        for (var k = 0; k < deckColors.Length; k++) basics[deckColors[k]] = counts[k];
+        return new ManaBase(nonbasics, basics);
     }
 
-    private static int NonbasicSources(List<DeckEntry> nonbasics, Color color)
+    /// <summary>
+    /// Sources of a color a 60-card deck wants for a spell with <paramref name="pips"/> pips of it and <paramref name="manaValue"/>: after
+    /// Frank Karsten's numbers for casting it on curve, eased by four, as a deck need not always do that.
+    /// </summary>
+    public static int WantedSources(int pips, int manaValue)
     {
-        var n = 0;
-        foreach (var e in nonbasics) if ((e.Card.Produced & color) != 0) n += e.Copies;
-        return n;
+        // Karsten (60 cards, on curve): C 14/13/12/11/10/9 for mana value 1-6; CC 21/18/16/15/13 for 2-6; CCC 23/21/19/17 for 3-6; CCCC 24/22/20 for 4-6.
+        int[] one = [14, 13, 12, 11, 10, 9];
+        int[] two = [21, 18, 16, 15, 13];
+        int[] three = [23, 21, 19, 17];
+        int[] four = [24, 22, 20];
+        var table = pips switch { 1 => one, 2 => two, 3 => three, _ => four };
+        var first = Math.Min(pips, 4);
+        return table[Math.Clamp(manaValue - first, 0, table.Length - 1)] - 4;
     }
+
+    /// <summary>Mana value an X spell counts as on the curve, at least.</summary>
+    public const int XSpellMv = 3;
+
+    /// <summary>The mana value a spell counts as on the curve: X spells at least <see cref="XSpellMv"/>.</summary>
+    public static int CurveMv(Card card) => card.Cost.HasX ? Math.Max(card.EffectiveMv, XSpellMv) : card.EffectiveMv;
 }

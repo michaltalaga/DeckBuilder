@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { importCustomDeck, toast } from '../actions';
+import { importCustomDeck, toast, type ImportedDeck } from '../actions';
 import { ApiError } from '../api';
 import { useT } from '../i18n';
-import type { ImportDeckResponse } from '../types';
 import { CardList } from './CardPreview';
 import { Icon } from './Icons';
 import Sheet from './Sheet';
@@ -35,7 +34,7 @@ export default function DeckImportSheet({
   const [pasted, setPasted] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<ImportDeckResponse | null>(null);
+  const [result, setResult] = useState<ImportedDeck | null>(null);
 
   // The text to start from is taken when the sheet opens: saving changes the deck, and that must not wipe what the sheet reports.
   const start = useRef(text);

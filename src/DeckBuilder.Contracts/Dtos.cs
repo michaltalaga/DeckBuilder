@@ -3,8 +3,7 @@ using DeckBuilder.Core.Index;
 
 namespace DeckBuilder.Contracts;
 
-// The API is a lookup service: the browser parses the collection, sends the rows, and receives
-// only the matching cards (a small slice of the card index) plus the rules. The deck engine runs in the browser.
+// Status, account and the card lookup: export rows in, the matching cards (a self-contained slice of the card index) out.
 
 public sealed record StatusDto(
     bool IndexReady,
@@ -49,9 +48,7 @@ public sealed record ResolveResponse(
 [JsonSerializable(typeof(ProvidersResponse))]
 [JsonSerializable(typeof(ResolveRequest))]
 [JsonSerializable(typeof(ResolveResponse))]
-[JsonSerializable(typeof(IndexMeta))]
 [JsonSerializable(typeof(AnalyzeRequest))]
-[JsonSerializable(typeof(BuildRequest))]
 [JsonSerializable(typeof(AnalyzeResponse))]
 [JsonSerializable(typeof(DeckDto))]
 [JsonSerializable(typeof(ArenaCollectionResponse))]
@@ -69,27 +66,26 @@ public sealed record ResolveResponse(
 [JsonSerializable(typeof(MoveCardResult))]
 [JsonSerializable(typeof(CardSearchResult))]
 [JsonSerializable(typeof(FindCardsResult))]
-[JsonSerializable(typeof(EvaluateRequest))]
-[JsonSerializable(typeof(ResolveDeckRequest))]
-[JsonSerializable(typeof(ResolveDeckResponse))]
-[JsonSerializable(typeof(SwapsRequest))]
-[JsonSerializable(typeof(SwapsResponse))]
+[JsonSerializable(typeof(BuildDeckRequest))]
+[JsonSerializable(typeof(DesignResponse))]
+[JsonSerializable(typeof(DesignDto))]
+[JsonSerializable(typeof(SuggestRequest))]
+[JsonSerializable(typeof(ChangesResponse))]
+[JsonSerializable(typeof(ChangesDto))]
+[JsonSerializable(typeof(IdeasRequest))]
+[JsonSerializable(typeof(IdeasResponse))]
+[JsonSerializable(typeof(IdeasDto))]
+[JsonSerializable(typeof(DeckPlanDto))]
 [JsonSerializable(typeof(GuideRequest))]
 [JsonSerializable(typeof(GuideResponse))]
 [JsonSerializable(typeof(GuideDto))]
-[JsonSerializable(typeof(ImproveRequest))]
-[JsonSerializable(typeof(ImproveResponse))]
-[JsonSerializable(typeof(ReviewDto))]
 [JsonSerializable(typeof(AiJobDto))]
-[JsonSerializable(typeof(IReadOnlyList<SavedDeckDto>))]
-[JsonSerializable(typeof(SavedDeckDto))]
-[JsonSerializable(typeof(SaveDeckRequest))]
 [JsonSerializable(typeof(IReadOnlyList<DeckCardDto>))]
 [JsonSerializable(typeof(IReadOnlyList<CustomDeckDto>))]
 [JsonSerializable(typeof(CustomDeckDto))]
 [JsonSerializable(typeof(SaveCustomDeckRequest))]
-[JsonSerializable(typeof(ImportDeckRequest))]
-[JsonSerializable(typeof(ImportDeckResponse))]
+[JsonSerializable(typeof(ParseDeckRequest))]
+[JsonSerializable(typeof(ParsedDeckDto))]
 [JsonSerializable(typeof(CompleteDeckRequest))]
 [JsonSerializable(typeof(IReadOnlyList<string>))]
 public partial class ContractsJsonContext : JsonSerializerContext

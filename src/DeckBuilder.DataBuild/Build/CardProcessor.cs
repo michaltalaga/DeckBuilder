@@ -1,7 +1,6 @@
 using System.Text.RegularExpressions;
 using DeckBuilder.Core.Model;
 using DeckBuilder.DataBuild.Scryfall;
-using DeckBuilder.DataBuild.Tagging;
 
 namespace DeckBuilder.DataBuild.Build;
 
@@ -37,42 +36,12 @@ public sealed class ProcessedCard
     public required Layout Layout { get; init; }
     /// <summary>All faces (at least one). Only multi-face cards write faces into the index.</summary>
     public required FaceData[] Faces { get; init; }
-    public required string[] Keywords { get; init; }
     public required string CanonicalPrintingId { get; init; }
     public required string Set { get; init; }
     public required string CollectorNumber { get; init; }
     public required string? ImageSmall { get; init; }
-    public List<TagHit> Tags { get; } = new();
-    /// <summary>Constructed strength 0-10 from config/card-ratings.jsonl; -1 when not rated.</summary>
-    public int Rating { get; set; } = -1;
     /// <summary>Lowest rarity among the MTG Arena printings (the wildcard crafting it takes), -1 when the card is not on Arena.</summary>
     public int ArenaRarity { get; set; } = -1;
-    /// <summary>Fit 0-10 by archetype id; null when not rated.</summary>
-    public IReadOnlyDictionary<string, int>? Fit { get; set; }
-
-    public TaggableCard ToTaggable()
-    {
-        var faces = Faces.Select(f => new FaceText
-        {
-            Oracle = OracleTextProcessor.Process(f.OracleText, f.Name, Name),
-            TypeLine = f.TypeLine.ToLowerInvariant(),
-            Subtypes = TypeLineParser.ParseSubtypes(f.TypeLine),
-            Mv = ManaCost.Parse(f.ManaCost).ManaValue,
-            HasX = ManaCost.Parse(f.ManaCost).HasX,
-            Power = f.Power,
-        }).ToArray();
-        return new TaggableCard
-        {
-            Faces = faces,
-            Keywords = Keywords.Select(k => k.ToLowerInvariant()).ToArray(),
-            EffectiveMv = EffectiveMv,
-            Power = Power,
-            ProducedColors = Model_Count(Produced),
-            Changeling = (Types & CardType.Changeling) != 0,
-        };
-    }
-
-    private static int Model_Count(Color c) => Core.Model.Colors.Count(c);
 }
 
 /// <summary>A printing that exists on MTG Arena: its Arena card id (grpId), oracle id and name (the name places "A-" rebalanced cards).</summary>
@@ -265,8 +234,6 @@ public sealed class CardProcessor
 
         var types = TypeLineParser.ParseTypes(primaryFace.TypeLine);
         if (layout is Layout.Transform or Layout.ModalDfc or Layout.ReversibleCard) types |= CardType.HasBackFace;
-        var keywords = card.Keywords ?? [];
-        if (keywords.Contains("Changeling")) types |= CardType.Changeling;
 
         var colors = card.Colors is null ? faces.Aggregate(Color.None, (acc, f) => acc | f.Colors) : Colors.FromList(card.Colors);
         var typeLine = card.TypeLine ?? string.Join(" // ", faces.Select(f => f.TypeLine));
@@ -301,7 +268,6 @@ public sealed class CardProcessor
             EdhrecRank = card.EdhrecRank ?? 0,
             Layout = layout,
             Faces = faces.ToArray(),
-            Keywords = keywords,
             CanonicalPrintingId = card.Id,
             Set = card.Set.ToLowerInvariant(),
             CollectorNumber = card.CollectorNumber,

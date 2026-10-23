@@ -75,7 +75,7 @@ public class ArenaEndpointTests : IClassFixture<IndexedApiFactory>
         // Only the names matching needs: those of cards the index has no Arena id for.
         Assert.Contains("\"names\":{\"70004\":\"Oracle of the Alpha\",\"99999\":\"Doom Blade\"}", arena.Text);
 
-        using var response = await client.PostAsJsonAsync("/api/decks/analyze", new AnalyzeRequest(arena.Text, null, null, "en", 0), ContractsJsonContext.Default.AnalyzeRequest);
+        using var response = await client.PostAsJsonAsync("/api/decks/analyze", new AnalyzeRequest(arena.Text, null, "en"), ContractsJsonContext.Default.AnalyzeRequest);
         var result = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.AnalyzeResponse);
         Assert.NotNull(result);
         Assert.Equal("arena", result.Parsed.ProviderId);

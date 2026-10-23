@@ -1,65 +1,52 @@
 import { describe, expect, it } from 'vitest';
-import { groupDecks, isDeckFiltered, matchesDeckFilter, noDeckFilter, type DeckColor } from './decks';
-import type { RankedUnitDto } from './types';
+import { applyChange, colorCode, planAfter } from './decks';
+import type { ChangeDto, DeckCardDto, DeckPlanDto } from './types';
 
-function unit(archetypeId: string, name: string, colors: string, score: number, passesGate = true, summary = '', cards: string[] | null = null): RankedUnitDto {
-  const components = { engine: 0, payoff: 0, fuel: 0, support: 0, depth: 0, mana: 0 };
-  return { id: `${archetypeId}-${colors}`, archetypeId, name, description: '', colors, score, passesGate, failures: [], components, summary, cards };
+const lands = new Set(['Swamp', 'Island', 'Dismal Backwater']);
+const isLand = (name: string) => lands.has(name);
+
+function change(name: string, copies: number, out: DeckCardDto[] = []): ChangeDto {
+  return { card: { name, manaCost: '', typeLine: '' }, copies, owned: copies, craft: 0, rarity: 'common', out, roles: ['interaction'], why: '' };
 }
 
-// Ranked best first, as the API returns them.
-const ranked = [
-  unit('aristocrats', 'Aristocrats', 'B', 90, true, '19 Vampires · 5 payoffs', ['Blood Artist', 'Bloodghast']),
-  unit('aristocrats', 'Aristocrats', 'WB', 80),
-  unit('dragons', 'Dragons', 'R', 70, true, '', ['Shivan Dragon']),
-  unit('aristocrats', 'Aristocrats', 'BR', 60),
-  unit('dragons', 'Dragons', 'BR', 50),
-  unit('elves', 'Elves', 'G', 40, false),
-  unit('elves', 'Elves', 'BG', 30, false),
+const deck: DeckCardDto[] = [
+  { name: 'Murder', copies: 4 },
+  { name: 'Opt', copies: 4 },
+  { name: 'Dismal Backwater', copies: 2 },
+  { name: 'Swamp', copies: 10 },
 ];
 
-describe('deck filters', () => {
-  it('keeps decks that play every chosen color', () => {
-    const ids = (colors: DeckColor[]) => ranked.filter((u) => matchesDeckFilter(u, { ...noDeckFilter, colors })).map((u) => u.id);
-    expect(ids([])).toHaveLength(ranked.length);
-    expect(ids(['R'])).toEqual(['dragons-R', 'aristocrats-BR', 'dragons-BR']);
-    expect(ids(['B', 'R'])).toEqual(['aristocrats-BR', 'dragons-BR']);
-    expect(ids(['W', 'U'])).toEqual([]);
+describe('applying a change', () => {
+  it('adds a new spell before the lands, and copies to a card the deck has', () => {
+    expect(applyChange(deck, change('Stab', 4), isLand).map((c) => c.name)).toEqual(['Murder', 'Opt', 'Stab', 'Dismal Backwater', 'Swamp']);
+    expect(applyChange(deck, change('Opt', 0), isLand).find((c) => c.name === 'Opt')?.copies).toBe(4);
+    expect(applyChange([{ name: 'Opt', copies: 2 }], change('Opt', 2), isLand)).toEqual([{ name: 'Opt', copies: 4 }]);
   });
 
-  it('finds decks by theme name, summary or card, also with colors', () => {
-    const ids = (query: string, colors: DeckColor[] = []) => ranked.filter((u) => matchesDeckFilter(u, { colors, query })).map((u) => u.id);
-    expect(ids('dragon')).toEqual(['dragons-R', 'dragons-BR']);
-    expect(ids('vampires')).toEqual(['aristocrats-B']);
-    expect(ids('bloodghast')).toEqual(['aristocrats-B']);
-    expect(ids('  shivan   dragon ')).toEqual(['dragons-R']);
-    // Words match from their start: "ghast" starts no word of any deck.
-    expect(ids('ghast')).toEqual([]);
-    expect(ids('blood')).toEqual(['aristocrats-B']);
-    expect(ids('dragon', ['B'])).toEqual(['dragons-BR']);
-    expect(ids('')).toHaveLength(ranked.length);
-    expect(isDeckFiltered(noDeckFilter)).toBe(false);
-    expect(isDeckFiltered({ ...noDeckFilter, query: ' ' })).toBe(false);
-    expect(isDeckFiltered({ ...noDeckFilter, query: 'cat' })).toBe(true);
-  });
-});
-
-describe('deck groups', () => {
-  it('makes one group per buildable archetype and one miss per other archetype', () => {
-    const { groups, misses } = groupDecks(ranked);
-    expect(groups.map((g) => [g.best.id, g.others.map((o) => o.id)])).toEqual([
-      ['aristocrats-B', ['aristocrats-WB', 'aristocrats-BR']],
-      ['dragons-R', ['dragons-BR']],
-    ]);
-    expect(misses.map((m) => m.id)).toEqual(['elves-G']);
+  it('takes out what the change replaces, dropping cards left with none', () => {
+    const after = applyChange(deck, change('Hero’s Downfall', 4, [{ name: 'Murder', copies: 4 }]), isLand);
+    expect(after.map((c) => `${c.copies} ${c.name}`)).toEqual(['4 Opt', '4 Hero’s Downfall', '2 Dismal Backwater', '10 Swamp']);
+    const lands = applyChange(deck, change('Island', 2, [{ name: 'Swamp', copies: 2 }]), isLand);
+    expect(lands.map((c) => `${c.copies} ${c.name}`)).toEqual(['4 Murder', '4 Opt', '2 Dismal Backwater', '2 Island', '8 Swamp']);
   });
 
-  it('leads a filtered group with the best variant that matches', () => {
-    const { groups, misses } = groupDecks(ranked.filter((u) => matchesDeckFilter(u, { ...noDeckFilter, colors: ['B'] })));
-    expect(groups.map((g) => [g.best.id, g.others.map((o) => o.id)])).toEqual([
-      ['aristocrats-B', ['aristocrats-WB', 'aristocrats-BR']],
-      ['dragons-BR', []],
-    ]);
-    expect(misses.map((m) => m.id)).toEqual(['elves-BG']);
+  it('keeps the suggested plan with notes on the cards the deck plays', () => {
+    const plan: DeckPlanDto = {
+      name: 'Dimir',
+      pace: 'control',
+      plan: 'Answer everything.',
+      engine: [],
+      lands: 24,
+      notes: [
+        { name: 'Murder', roles: ['interaction'], why: 'kills' },
+        { name: 'Stab', roles: ['interaction'], why: 'kills early' },
+      ],
+    };
+    expect(planAfter(plan, deck).notes.map((n) => n.name)).toEqual(['Murder']);
+  });
+
+  it('orders colors as WUBRG', () => {
+    expect(colorCode(['G', 'W', 'B', 'x', 'W'])).toBe('WBG');
+    expect(colorCode('')).toBe('');
   });
 });

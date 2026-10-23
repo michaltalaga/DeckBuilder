@@ -1,39 +1,28 @@
-using System.Globalization;
 using DeckBuilder.Contracts;
-using DeckBuilder.Core.Assembly;
 using DeckBuilder.Core.Csv;
-using DeckBuilder.Core.Feasibility;
-using DeckBuilder.Core.Index;
+using DeckBuilder.Core.Design;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 using DeckBuilder.Core.Reporting;
-using DeckBuilder.Core.Workflow;
 
 namespace DeckBuilder.Api.Engine;
 
-/// <summary>Turns engine results into the wire shapes, with every explanation worded in the requested language.</summary>
+/// <summary>Turns the engine's results into the wire shapes, with every text worded in the requested language.</summary>
 public static class DeckMapper
 {
+    /// <summary>Most notes a plan sent by the app may carry, and most characters of each of its texts.</summary>
+    private const int MaxNotes = 120;
+    private const int MaxText = 1000;
+
     public static string LangCode(Language lang) => lang == Language.Pl ? "pl" : "en";
 
     public static Language ParseLang(string? code) => string.Equals(code, "pl", StringComparison.OrdinalIgnoreCase) ? Language.Pl : Language.En;
 
-    public static AnalyzeResponse Failed(string version, Language lang, ParsedCollection parsed) => new(
-        version,
-        LangCode(lang),
-        ToParsedInfo(parsed),
-        new ReportDto(parsed.Rows.Count, 0, 0, 0, [], [], []),
-        [],
-        new Dictionary<string, DeckDto>(),
-        parsed.Error ?? "unknown");
+    public static AnalyzeResponse Failed(string version, Language lang, ParsedCollection parsed)
+        => new(version, LangCode(lang), ToParsedInfo(parsed), new ReportDto(parsed.Rows.Count, 0, 0, 0, [], [], []), parsed.Error ?? "unknown");
 
-    public static AnalyzeResponse ToResponse(string version, Language lang, ParsedCollection parsed, Collection collection, AnalysisResult result, CardIndex index)
-    {
-        var ranked = result.Ranked.Select(r => ToRanked(r, index, lang, result.Built.GetValueOrDefault(r.Unit.Id))).ToList();
-        var decks = new Dictionary<string, DeckDto>(result.Decks.Count, StringComparer.Ordinal);
-        foreach (var (id, deck) in result.Decks) decks[id] = ToDeck(deck, index, lang);
-        return new AnalyzeResponse(version, LangCode(lang), ToParsedInfo(parsed), ToReport(collection.Report), ranked, decks, null);
-    }
+    public static AnalyzeResponse ToResponse(string version, Language lang, ParsedCollection parsed, Collection collection)
+        => new(version, LangCode(lang), ToParsedInfo(parsed), ToReport(collection.Report), null);
 
     public static ParsedInfo ToParsedInfo(ParsedCollection parsed)
         => new(parsed.ProviderId, parsed.ProviderName);
@@ -47,86 +36,126 @@ public static class DeckMapper
         report.Unmatched.Select(u => new UnmatchedDto(u.Line, u.Name, u.Quantity, u.Suggestion)).ToList(),
         report.Excluded.Select(e => new ExcludedDto(e.Line, e.Name, e.Quantity, e.Reason)).ToList());
 
-    /// <summary>A buildable unit carries its built deck: synergy (the ranking), summary and card names; the others keep their feasibility score.</summary>
-    public static RankedUnitDto ToRanked(FeasibilityResult f, CardIndex index, Language lang, Deck? deck = null) => new(
-        f.Unit.Id,
-        f.Unit.Archetype.Id,
-        f.Unit.Archetype.Name.Get(lang),
-        f.Unit.Archetype.Description.Get(lang),
-        f.Unit.ColorCode,
-        deck?.Synergy ?? f.Score,
-        f.PassesGate,
-        f.Failures.Select(x => Texts.GateFailure(x, index, lang)).ToList(),
-        ToComponents(f),
-        deck is null ? "" : Texts.DeckSummary(deck, index, lang),
-        deck?.Spells.Concat(deck.NonbasicLands).Select(e => e.Card.Name).Distinct().ToList());
-
-    private static ComponentsDto ToComponents(FeasibilityResult f)
-        => new(Round3(f.Engine), Round3(f.Payoff), Round3(f.Fuel), Round3(f.Support), Round3(f.Depth), Round3(f.Mana));
-
-    public static DeckDto ToDeck(Deck deck, CardIndex index, Language lang)
+    /// <summary>
+    /// A deck list as the app shows it: creatures, other spells, nonbasic lands and basics, each card with the copies owned and its role
+    /// and reason from <paramref name="plan"/>; the curve, the sources of each of its colors, and the checks in words.
+    /// </summary>
+    public static DeckDto ToDeck(IReadOnlyList<(Card Card, int Copies)> list, Color colors, DeckStats stats, IReadOnlyList<DeckCheck> checks,
+        Collection collection, DeckPlan? plan, Language lang)
     {
-        var unit = deck.Unit;
+        var owned = DeckLists.Owned(collection);
+        EntryDto Entry((Card Card, int Copies) x)
+        {
+            var note = plan?.NoteOf(x.Card.Name);
+            return new EntryDto(
+                x.Card.Name,
+                x.Copies,
+                owned.GetValueOrDefault(x.Card.Id),
+                x.Card.ManaCostText,
+                x.Card.TypeLine,
+                note?.Roles ?? [],
+                note?.Why ?? "",
+                CardImages.Url(x.Card),
+                CardImages.Url(x.Card, "normal"),
+                x.Card.HasBackFace ? CardImages.Url(x.Card, "normal", back: true) : null,
+                RarityKey(WildcardBudget.RarityOf(x.Card)));
+        }
+        static bool IsBasic(Card card) => card.IsBasicLand && Colors.TryBasicLandColor(card.Name, out _);
+
+        var cards = list.Where(x => x.Copies > 0).ToList();
         var basics = new List<BasicDto>();
         foreach (var color in Colors.Wubrg)
         {
-            var n = deck.Basics.GetValueOrDefault(color);
+            var n = cards.Where(x => IsBasic(x.Card) && x.Card.Name == Colors.BasicLandName(color)).Sum(x => x.Copies);
             if (n > 0) basics.Add(new BasicDto(Colors.Letter(color).ToString(), Colors.BasicLandName(color), n));
         }
-        var highlights = deck.Spells
-            .Where(e => e.Role == DeckRole.Engine)
-            .OrderByDescending(e => e.Copies).ThenBy(e => e.Card.PopularityKey)
-            .Take(3)
-            .Select(e => $"{e.Copies}× {e.Card.Name}")
-            .ToList();
         return new DeckDto(
-            deck.Id,
-            unit.Archetype.Name.Get(lang),
-            unit.Archetype.Description.Get(lang),
-            unit.ColorCode,
-            deck.Feasibility.Score,
-            Math.Round(deck.Coherence.Total, 1),
-            deck.Synergy,
-            deck.LinksPerCard,
-            Texts.DeckSummary(deck, index, lang),
-            deck.TotalCards,
-            deck.LandCount,
-            Math.Round(deck.AverageMv, 2),
-            highlights,
-            deck.Warnings.Select(w => new WarningDto(w.Kind.ToString().ToLowerInvariant(), Texts.Warning(w, lang))).ToList(),
-            ToComponents(deck.Feasibility),
-            deck.Creatures.Select(e => ToEntry(e, index, lang)).ToList(),
-            deck.Noncreatures.Select(e => ToEntry(e, index, lang)).ToList(),
-            deck.NonbasicLands.Select(e => ToEntry(e, index, lang)).ToList(),
+            Colors.ToCode(colors),
+            stats.Cards,
+            stats.Lands,
+            stats.AverageMv,
+            stats.Interaction,
+            stats.Early,
+            checks.Select(c => new WarningDto(c.Kind.ToString().ToLowerInvariant(), DeckChecks.Describe(c, lang))).ToList(),
+            cards.Where(x => !x.Card.IsLand && x.Card.IsCreature).Select(Entry).ToList(),
+            cards.Where(x => !x.Card.IsLand && !x.Card.IsCreature).Select(Entry).ToList(),
+            cards.Where(x => x.Card.IsLand && !IsBasic(x.Card)).Select(Entry).ToList(),
             basics,
-            deck.Curve,
-            deck.CurveTarget,
-            Colors.Each(unit.Colors).Select(c => new SourceDto(Colors.Letter(c).ToString(), deck.SourcesFor(c))).ToList(),
-            deck.QuotaStatus.Select(q => new QuotaDto(Texts.Selector(q.Quota.Match, index, lang), q.Have, q.Quota.Min)).ToList(),
+            stats.Curve,
+            Colors.Each(colors).Select(c => new SourceDto(Colors.Letter(c).ToString(), stats.Sources[Colors.IndexOf(c)])).ToList(),
             new ExportDto(
-                DeckExporter.Export(deck, ExportFormat.Moxfield),
-                DeckExporter.Export(deck, ExportFormat.Archidekt),
-                DeckExporter.Export(deck, ExportFormat.Arena)));
+                DeckExporter.Export(cards, ExportFormat.Moxfield),
+                DeckExporter.Export(cards, ExportFormat.Archidekt),
+                DeckExporter.Export(cards, ExportFormat.Arena)));
     }
 
-    private static EntryDto ToEntry(DeckEntry e, CardIndex index, Language lang)
+    public static DeckPlanDto ToPlan(DeckPlan plan) => new(
+        plan.Name,
+        plan.Pace,
+        plan.Plan,
+        plan.Engine.Select(p => new EnginePackageDto(p.Name, p.Enablers, p.Payoffs, p.How)).ToList(),
+        plan.Lands,
+        plan.Notes.Select(n => new CardNoteDto(n.Name, n.Roles, n.Why)).ToList());
+
+    /// <summary>A plan the app sent back (one Claude wrote for the deck), cut to sane sizes and to the known roles and paces.</summary>
+    public static DeckPlan? FromPlan(DeckPlanDto? dto)
     {
-        var card = e.Card;
-        return new EntryDto(
-            card.Name,
-            e.Copies,
-            e.Owned?.Quantity ?? 0,
-            card.ManaCostText,
-            card.TypeLine,
-            e.Role.ToString().ToLowerInvariant(),
-            Texts.EntryReason(e, index, lang),
-            e.Picks.Select(p => Texts.PickDetails(p, index, lang)).ToList(),
-            card.Tags.Select(h => new TagDto(index.GetTag(h.TagId)?.Name.Get(lang) ?? h.TagId.ToString(CultureInfo.InvariantCulture), Texts.TagProvenance(h, index, lang))).ToList(),
-            CardImages.Url(card),
-            CardImages.Url(card, "normal"),
-            card.HasBackFace ? CardImages.Url(card, "normal", back: true) : null,
-            RarityKey(card.ArenaRarity ?? card.Rarity));
+        if (dto is null) return null;
+        static string Cut(string? s) => (s ?? "").Trim() is var t && t.Length > MaxText ? t[..MaxText] : t;
+        static List<string> Names(IReadOnlyList<string>? names) => (names ?? []).Select(Cut).Where(n => n.Length > 0).Take(60).ToList();
+        return new DeckPlan(
+            Cut(dto.Name),
+            Paces.All.Contains(dto.Pace) ? dto.Pace : Paces.Midrange,
+            Cut(dto.Plan),
+            (dto.Engine ?? []).Take(6).Select(p => new EnginePackage(Cut(p.Name), Names(p.Enablers), Names(p.Payoffs), Cut(p.How))).ToList(),
+            Math.Clamp(dto.Lands, 0, 40),
+            (dto.Notes ?? []).Take(MaxNotes)
+                .Select(n => new CardNote(Cut(n.Name), (n.Roles ?? []).Where(Roles.All.Contains).Distinct().ToList(), Cut(n.Why)))
+                .Where(n => n.Name.Length > 0)
+                .ToList());
     }
+
+    public static ChangeDto ToChange(DeckChange change, IReadOnlyDictionary<int, int> owned) => new(
+        Card(change.Card),
+        change.Copies,
+        owned.GetValueOrDefault(change.Card.Id),
+        change.Craft,
+        RarityKey(change.CraftRarity),
+        change.Out.Select(o => new DeckCardDto(o.Card.Name, o.Copies)).ToList(),
+        change.Roles,
+        change.Why);
+
+    public static DesignDto ToDesign(DesignedDeck deck, Format? format, IReadOnlyDictionary<int, int> owned) => new(
+        deck.Plan.Name,
+        Colors.ToCode(deck.Colors),
+        format is { } f ? Formats.Key(f) : null,
+        deck.Cards.Select(x => new DeckCardDto(x.Card.Name, x.Copies)).ToList(),
+        ToPlan(deck.Plan),
+        deck.Crafted.Select(c => ToChange(c, owned)).ToList(),
+        deck.FirstChecks.Count > 0,
+        deck.Fixes,
+        deck.Dropped,
+        DateTime.UtcNow);
+
+    public static ChangesDto ToChanges(DeckChanges changes, IReadOnlyDictionary<int, int> owned) => new(
+        ToPlan(changes.Plan),
+        Colors.ToCode(changes.Colors),
+        changes.Changes.Select(c => ToChange(c, owned)).ToList(),
+        changes.Free,
+        changes.Dropped,
+        DateTime.UtcNow);
+
+    public static IdeasDto ToIdeas(IReadOnlyList<DeckIdea> ideas) => new(
+        ideas.Select(i => new DeckIdeaDto(i.Name, Colors.ToCode(i.Colors), i.Pace, i.Pitch, i.KeyCards, i.Request)).ToList(),
+        DateTime.UtcNow);
+
+    public static CardRefDto Card(Card card) => new(
+        card.Name,
+        card.ManaCostText,
+        card.TypeLine,
+        CardImages.Url(card),
+        CardImages.Url(card, "normal"),
+        card.HasBackFace ? CardImages.Url(card, "normal", back: true) : null);
 
     /// <summary>"common", "uncommon", "rare" or "mythic" (special printings count as mythic).</summary>
     public static string RarityKey(Rarity rarity) => rarity switch
@@ -136,6 +165,4 @@ public static class DeckMapper
         Rarity.Rare => "rare",
         _ => "mythic",
     };
-
-    private static double Round3(double value) => Math.Round(value, 3);
 }

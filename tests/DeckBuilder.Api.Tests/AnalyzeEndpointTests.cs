@@ -21,11 +21,11 @@ public class AnalyzeEndpointTests : IClassFixture<IndexedApiFactory>
     }
 
     [Fact]
-    public async Task AnalyzeReturnsTheReportTheRankingAndWordsReasonsInTheRequestedLanguage()
+    public async Task AnalyzeReturnsTheReportOfWhatTheCardsMatched()
     {
         using var client = _factory.CreateClient();
         var text = "4 Lightning Bolt\n4 Viscera Seer\n4 Blood Artist\n2 Doom Blade\n1 Bonecrusher Giant\n1 Totally Unknown Card\n";
-        using var message = Post("/api/decks/analyze", new AnalyzeRequest(text, null, null, "pl", null), ContractsJsonContext.Default.AnalyzeRequest);
+        using var message = Post("/api/decks/analyze", new AnalyzeRequest(text, null, "pl"), ContractsJsonContext.Default.AnalyzeRequest);
         using var response = await client.SendAsync(message);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var result = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.AnalyzeResponse);
@@ -39,23 +39,18 @@ public class AnalyzeEndpointTests : IClassFixture<IndexedApiFactory>
         Assert.Equal(15, result.Report.MatchedCopies);
         var unmatched = Assert.Single(result.Report.Unmatched);
         Assert.Equal("Totally Unknown Card", unmatched.Name);
-
-        // A dozen fixture cards make no theme: nothing to build, nothing almost there.
-        Assert.Empty(result.Ranked);
-        Assert.Empty(result.Decks);
     }
 
     [Fact]
     public async Task AnalyzeReportsParseErrorsInsteadOfFailing()
     {
         using var client = _factory.CreateClient();
-        using var message = Post("/api/decks/analyze", new AnalyzeRequest("   ", null, null, "en", null), ContractsJsonContext.Default.AnalyzeRequest);
+        using var message = Post("/api/decks/analyze", new AnalyzeRequest("   ", null, "en"), ContractsJsonContext.Default.AnalyzeRequest);
         using var response = await client.SendAsync(message);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var result = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.AnalyzeResponse);
         Assert.NotNull(result);
         Assert.Equal("empty", result.Error);
-        Assert.Empty(result.Ranked);
     }
 
     [Fact]
@@ -63,7 +58,7 @@ public class AnalyzeEndpointTests : IClassFixture<IndexedApiFactory>
     {
         using var client = _factory.CreateClient();
         var text = "{\"source\":\"mtga\",\"cards\":{\"70001\":4,\"70004\":1}}";
-        using var message = Post("/api/decks/analyze", new AnalyzeRequest(text, null, null, "en", 0), ContractsJsonContext.Default.AnalyzeRequest);
+        using var message = Post("/api/decks/analyze", new AnalyzeRequest(text, null, "en"), ContractsJsonContext.Default.AnalyzeRequest);
         using var response = await client.SendAsync(message);
         var result = await response.Content.ReadFromJsonAsync(ContractsJsonContext.Default.AnalyzeResponse);
         Assert.NotNull(result);
@@ -74,23 +69,10 @@ public class AnalyzeEndpointTests : IClassFixture<IndexedApiFactory>
     }
 
     [Fact]
-    public async Task BuildRejectsUnknownAndUnbuildableDecks()
-    {
-        using var client = _factory.CreateClient();
-        using var unknown = Post("/api/decks/build", new BuildRequest("4 Lightning Bolt", null, null, "en", "no-such-unit"), ContractsJsonContext.Default.BuildRequest);
-        using var notFound = await client.SendAsync(unknown);
-        Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
-
-        using var unbuildable = Post("/api/decks/build", new BuildRequest("4 Lightning Bolt", null, null, "en", "midrange-B"), ContractsJsonContext.Default.BuildRequest);
-        using var gated = await client.SendAsync(unbuildable);
-        Assert.Equal(HttpStatusCode.NotFound, gated.StatusCode);
-    }
-
-    [Fact]
     public async Task AnalyzeRequiresTheXhrHeader()
     {
         using var client = _factory.CreateClient();
-        using var response = await client.PostAsJsonAsync("/api/decks/analyze", new AnalyzeRequest("4 Lightning Bolt", null, null, null, null), ContractsJsonContext.Default.AnalyzeRequest);
+        using var response = await client.PostAsJsonAsync("/api/decks/analyze", new AnalyzeRequest("4 Lightning Bolt", null, null), ContractsJsonContext.Default.AnalyzeRequest);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 }

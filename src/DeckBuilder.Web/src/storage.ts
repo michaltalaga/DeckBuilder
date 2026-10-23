@@ -10,6 +10,8 @@ export const keys = {
   format: 'settings.format',
   analysis: 'analysis.cache',
   scope: 'decks.scope',
+  /** The decks of a user who is not signed in. */
+  decks: 'decks.device',
 } as const;
 
 export async function getString(key: string): Promise<string | null> {

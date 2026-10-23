@@ -1,73 +1,43 @@
-import type { RankedUnitDto } from './types';
+import type { ChangeDto, DeckCardDto, DeckPlanDto } from './types';
 
-// The Decks page: the ranked deck variants of an analysis (themes found in the cards, and the plans), narrowed by color and
-// by a search over theme names and the cards in each deck, one card per theme.
+// Decks the player keeps: their colors, and the changes Claude suggests made one at a time.
 
 export const deckColors = ['W', 'U', 'B', 'R', 'G'] as const;
 
 export type DeckColor = (typeof deckColors)[number];
 
-export interface DeckFilter {
-  /** A deck matches when it plays every chosen color; none chosen matches every deck. */
-  colors: DeckColor[];
-  /** Words that must each start a word of the deck's name, description, summary or card names; empty matches every deck. */
-  query: string;
-}
+export const basicLands = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes'];
 
-export const noDeckFilter: DeckFilter = { colors: [], query: '' };
-
-export function isDeckFiltered(filter: DeckFilter): boolean {
-  return filter.colors.length > 0 || filter.query.trim().length > 0;
-}
-
-export function matchesDeckFilter(unit: RankedUnitDto, filter: DeckFilter): boolean {
-  if (!filter.colors.every((c) => unit.colors.includes(c))) return false;
-  const wanted = searchWords(filter.query);
-  if (wanted.length === 0) return true;
-  const words = searchWords([unit.name, unit.description, unit.summary, ...(unit.cards ?? [])].join(' '));
-  return wanted.every((w) => words.some((word) => word.startsWith(w)));
-}
-
-/** Lower-case words without accents or punctuation, so "Jötun" matches "jotun". */
-function searchWords(text: string): string[] {
-  return text
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}+/]+/u)
-    .filter((w) => w.length > 0);
-}
-
-export interface DeckGroup {
-  best: RankedUnitDto;
-  /** The archetype's other buildable color variants. */
-  others: RankedUnitDto[];
+/** The colors of a WUBRG code in WUBRG order, without repeats or other letters. */
+export function colorCode(colors: Iterable<string>): string {
+  const picked = new Set(colors);
+  return deckColors.filter((c) => picked.has(c)).join('');
 }
 
 /**
- * One group per archetype that has a buildable variant, led by its best one; each archetype with none is a miss,
- * shown by its best variant. The units come ranked, best first.
+ * The list with one change made: the copies it takes out gone (a card left with none drops out), the card it brings in added to its
+ * copies, or as a new card before the lands when it is a spell, before the basics when it is a land.
  */
-export function groupDecks(ranked: readonly RankedUnitDto[]): { groups: DeckGroup[]; misses: RankedUnitDto[] } {
-  const groups: DeckGroup[] = [];
-  const byArchetype = new Map<string, DeckGroup>();
-  for (const r of ranked) {
-    if (!r.passesGate) continue;
-    const group = byArchetype.get(r.archetypeId);
-    if (group) group.others.push(r);
-    else {
-      const g: DeckGroup = { best: r, others: [] };
-      byArchetype.set(r.archetypeId, g);
-      groups.push(g);
-    }
+export function applyChange(cards: DeckCardDto[], change: ChangeDto, isLand: (name: string) => boolean): DeckCardDto[] {
+  const out = new Map(change.out.map((c) => [c.name, c.copies]));
+  const result = cards.map((c) => ({ ...c, copies: c.copies - (out.get(c.name) ?? 0) })).filter((c) => c.copies > 0);
+  const name = change.card.name;
+  const present = result.find((c) => c.name === name);
+  if (present) {
+    present.copies += change.copies;
+    return result;
   }
-  const misses: RankedUnitDto[] = [];
-  const seen = new Set<string>();
-  for (const r of ranked) {
-    if (r.passesGate || byArchetype.has(r.archetypeId) || seen.has(r.archetypeId)) continue;
-    seen.add(r.archetypeId);
-    misses.push(r);
-  }
-  return { groups, misses };
+  const land = isLand(name);
+  const at = land ? result.findIndex((c) => basicLands.includes(c.name)) : result.findIndex((c) => isLand(c.name));
+  result.splice(at < 0 ? result.length : at, 0, { name, copies: change.copies });
+  return result;
 }
 
+/**
+ * The plan to keep with a deck after a change Claude suggested: the suggestion's plan (it describes the deck after its changes), with
+ * notes on the cards the deck now plays only.
+ */
+export function planAfter(suggested: DeckPlanDto, cards: DeckCardDto[]): DeckPlanDto {
+  const names = new Set(cards.map((c) => c.name));
+  return { ...suggested, notes: suggested.notes.filter((n) => names.has(n.name)) };
+}

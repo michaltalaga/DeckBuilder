@@ -2,7 +2,8 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using DeckBuilder.Api.Data;
-using DeckBuilder.DataBuild.Rating;
+using DeckBuilder.Core.Design;
+using DeckBuilder.Core.Claude;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -24,6 +25,7 @@ public sealed class AiJob
     {
         null => null,
         ClaudeCliException e => e.Message,
+        DesignException e => e.Message,
         OperationCanceledException => "The server stopped before Claude answered.",
         _ => "Claude's answer could not be used.",
     };

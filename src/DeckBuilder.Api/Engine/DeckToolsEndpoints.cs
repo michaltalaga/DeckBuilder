@@ -6,87 +6,122 @@ using DeckBuilder.Api.Auth;
 using DeckBuilder.Api.Data;
 using Collection = DeckBuilder.Core.Matching.Collection;
 using DeckBuilder.Contracts;
-using DeckBuilder.Core.Assembly;
 using DeckBuilder.Core.Csv;
-using DeckBuilder.Core.Improve;
-using DeckBuilder.Core.Index;
+using DeckBuilder.Core.Design;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
-using DeckBuilder.Core.Reporting;
-using DeckBuilder.Core.Workflow;
 using Microsoft.EntityFrameworkCore;
 
 namespace DeckBuilder.Api.Engine;
 
 /// <summary>
-/// One deck as a card list: its numbers for any list (a changed or saved deck), the guide to playing it and suggested
-/// improvements (Claude, as jobs), and the decks a user kept.
+/// Decks built and changed by Claude from the player's own cards (Build, Suggest and Improve, What can I build?), as jobs the page
+/// polls with their answers kept under the hash of what they were asked from; the guide to playing a deck; the numbers of any deck
+/// list; and the decks a signed-in user keeps.
 /// </summary>
 public static class DeckToolsEndpoints
 {
     public const int MaxListEntries = 120;
     public const int MaxListCopies = 250;
     public const int MaxBudgetPerRarity = 60;
-    /// <summary>Cards a single suggestion may add; a deck built from scratch can ask for a whole deck’s worth.</summary>
+    /// <summary>Card copies a single suggestion may bring in: a deck started by hand can ask for a whole deck's worth.</summary>
     public const int MaxChanges = 60;
+    /// <summary>Characters of a request in the player's own words.</summary>
+    public const int MaxRequestChars = 400;
 
     public static IEndpointRouteBuilder MapDeckToolsEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/decks/evaluate", async (EvaluateRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, CancellationToken ct) =>
+        // Build: Claude designs a deck from the cards of the source; the app checks it, builds its mana base and saves nothing (the app
+        // keeps the deck it gets back).
+        app.MapPost("/api/decks/build", async (BuildDeckRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, IClaude claude, AiJobs jobs,
+            ExternalProviders providers, CancellationToken ct) =>
         {
-            var (ctx, error) = await ContextAsync(host, request.UnitId, request.Cards, request.Format, request.Lang, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
-            if (ctx is null) return error!;
-            return Results.Json(DeckMapper.ToDeck(ctx.Deck, host.Index!, ctx.Lang), ContractsJsonContext.Default.DeckDto);
+            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
+            if (BadBudget(request.Budget) is { } badBudget) return badBudget;
+            var text = (request.Request ?? "").Trim();
+            if (text.Length > MaxRequestChars) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"request: at most {MaxRequestChars} characters.");
+            var (collection, error) = await SourceCollectionAsync(host, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
+            if (collection is null) return error!;
+
+            var lang = DeckMapper.ParseLang(request.Lang);
+            var format = AnalyzeEndpoints.ParseFormat(request.Format);
+            var colors = ParseColors(request.Colors);
+            var asked = new DeckRequest { Text = text, Format = format, Colors = colors, Budget = Budget(request.Budget), Language = lang };
+            var key = AiJobs.Key(DesignPrompts.Version, "build", claude.Model, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), ColorsKey(colors),
+                BudgetKey(asked.Budget), text, CollectionKey(collection));
+            var (status, json, jobId) = await AnswerAsync(key, "build", request.Refresh, user, claude, jobs, providers, ct, async token =>
+            {
+                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), claude.AskAsync);
+                var deck = await designer.BuildAsync(asked, collection, token);
+                return JsonSerializer.Serialize(DeckMapper.ToDesign(deck, format, DeckLists.Owned(collection)), ContractsJsonContext.Default.DesignDto);
+            });
+            var design = json is null ? null : JsonSerializer.Deserialize(json, ContractsJsonContext.Default.DesignDto);
+            return Results.Json(new DesignResponse(status, design, jobId), ContractsJsonContext.Default.DesignResponse);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
-        app.MapPost("/api/decks/resolve", async (ResolveDeckRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, CancellationToken ct) =>
+        // Suggest and Improve: the next cards for a deck so far, or swaps for a full one, every one checked.
+        app.MapPost("/api/decks/suggest", async (SuggestRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, IClaude claude, AiJobs jobs,
+            ExternalProviders providers, CancellationToken ct) =>
         {
-            var (ctx, error) = await ContextAsync(host, request.UnitId, request.Cards, request.Format, request.Lang, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
-            if (ctx is null) return error!;
-            var (additions, additionsError) = request.Additions is { Count: > 0 } ? ParseList(host, request.Additions) : ([], null);
-            if (additions is null) return additionsError!;
-            var keep = (request.Keep ?? []).Select(host.FindCard).OfType<Card>().ToList();
+            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
+            if (BadBudget(request.Budget) is { } badBudget) return badBudget;
+            if (request.MaxCopies is < 1 or > MaxChanges) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"maxCopies: 1-{MaxChanges}.");
+            var text = (request.Request ?? "").Trim();
+            if (text.Length > MaxRequestChars) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"request: at most {MaxRequestChars} characters.");
+            var (list, listError) = ParseList(host, request.Cards);
+            if (list is null) return listError!;
+            var (collection, error) = await SourceCollectionAsync(host, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
+            if (collection is null) return error!;
 
-            var index = host.Index!;
-            var resolution = new DeckImprover(index, index.Meta.Settings).Resolve(ctx.Deck, ctx.Collection, ctx.Format, additions, keep);
-            var after = new DeckEngine(index).Evaluate(ctx.Unit, resolution.List, ctx.Collection, ctx.Format);
-            var crafts = new int[4];
-            foreach (var a in resolution.Added) crafts[(int)a.CraftRarity] += a.Craft;
-            return Results.Json(new ResolveDeckResponse(
-                resolution.List.Select(x => new DeckCardDto(x.Card.Name, x.Copies)).ToList(),
-                resolution.Cuts.Select(x => new DeckCardDto(x.Card.Name, x.Copies)).ToList(),
-                new DeckStatsDto(after.Synergy, after.LinksPerCard, Math.Round(after.AverageMv, 2), after.TotalCards),
-                new WildcardsDto(crafts[0], crafts[1], crafts[2], crafts[3])), ContractsJsonContext.Default.ResolveDeckResponse);
+            var lang = DeckMapper.ParseLang(request.Lang);
+            var format = AnalyzeEndpoints.ParseFormat(request.Format);
+            var plan = DeckMapper.FromPlan(request.Plan);
+            var pinned = (request.Pinned ?? []).Select(host.FindCard).OfType<Card>().Select(c => c.Name).Where(n => list.Any(x => x.Card.Name == n)).Distinct().Order(StringComparer.Ordinal).ToList();
+            var deck = new DeckSoFar { Cards = list, Pinned = pinned, Plan = plan, Colors = ParseColors(request.Colors) ?? Color.None, MaxCopies = request.MaxCopies };
+            var asked = new DeckRequest { Text = text, Format = format, Budget = Budget(request.Budget), Language = lang };
+            var key = AiJobs.Key(DesignPrompts.Version, "suggest", claude.Model, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), Colors.ToCode(deck.Colors),
+                BudgetKey(asked.Budget), request.MaxCopies.ToString(CultureInfo.InvariantCulture), text, ListKey(list), string.Join(',', pinned), PlanKey(plan), CollectionKey(collection));
+            var (status, json, jobId) = await AnswerAsync(key, "suggest", request.Refresh, user, claude, jobs, providers, ct, async token =>
+            {
+                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), claude.AskAsync);
+                var changes = await designer.SuggestAsync(asked, deck, collection, token);
+                return JsonSerializer.Serialize(DeckMapper.ToChanges(changes, DeckLists.Owned(collection)), ContractsJsonContext.Default.ChangesDto);
+            });
+            var result = json is null ? null : JsonSerializer.Deserialize(json, ContractsJsonContext.Default.ChangesDto);
+            return Results.Json(new ChangesResponse(status, result, jobId), ContractsJsonContext.Default.ChangesResponse);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
-        // The suggestions as swaps the player makes one at a time: after each, the rest are sized again for the deck as it is then.
-        app.MapPost("/api/decks/swaps", async (SwapsRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, CancellationToken ct) =>
+        // What can I build? Deck ideas from the whole collection of the source; picking one builds it.
+        app.MapPost("/api/decks/ideas", async (IdeasRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, IClaude claude, AiJobs jobs,
+            ExternalProviders providers, CancellationToken ct) =>
         {
-            var b = request.Budget ?? new WildcardsDto(0, 0, 0, 0);
-            if (new[] { b.Common, b.Uncommon, b.Rare, b.Mythic }.Any(n => n is < 0 or > MaxBudgetPerRarity))
-                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"Budget: 0-{MaxBudgetPerRarity} per rarity.");
-            if (request.Additions is not { Count: > 0 and <= MaxListEntries })
-                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"additions: 1-{MaxListEntries} cards.");
-            var (ctx, error) = await ContextAsync(host, request.UnitId, request.Cards, request.Format, request.Lang, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
-            if (ctx is null) return error!;
-
-            var index = host.Index!;
-            var keep = (request.Keep ?? []).Select(host.FindCard).OfType<Card>().ToList();
-            var asked = new List<Addition>();
-            foreach (var s in request.Additions)
-                if (s.Copies > 0 && FindNamed(host, s.Name ?? "") is { } card)
-                    asked.Add(new Addition(s.Id ?? "", card.IsLand ? SwapKind.Mana : SwapKind.Synergy, card, Math.Min(s.Copies, 4), 0, Rarity.Common, 0, 0, 0, false));
-            var options = new ImproveOptions { Budget = new WildcardBudget(b.Common, b.Uncommon, b.Rare, b.Mythic), MaxChanges = MaxChanges };
-            var sized = new DeckImprover(index, index.Meta.Settings).Each(ctx.Deck, ctx.Collection, ctx.Format, asked, keep, options);
-            var owned = Owned(ctx.Collection);
-            return Results.Json(new SwapsResponse(sized.OfType<Addition>().Select(a => ToAddition(a, owned, index, ctx.Lang)).ToList()), ContractsJsonContext.Default.SwapsResponse);
+            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
+            var (collection, error) = await SourceCollectionAsync(host, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
+            if (collection is null) return error!;
+            var lang = DeckMapper.ParseLang(request.Lang);
+            var format = AnalyzeEndpoints.ParseFormat(request.Format);
+            var colors = ParseColors(request.Colors);
+            var asked = new DeckRequest { Format = format, Colors = colors, Language = lang };
+            var key = AiJobs.Key(DesignPrompts.Version, "ideas", claude.Model, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), ColorsKey(colors), CollectionKey(collection));
+            var (status, json, jobId) = await AnswerAsync(key, "ideas", request.Refresh, user, claude, jobs, providers, ct, async token =>
+            {
+                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), claude.AskAsync);
+                var ideas = await designer.IdeasAsync(asked, collection, token);
+                return JsonSerializer.Serialize(DeckMapper.ToIdeas(ideas), ContractsJsonContext.Default.IdeasDto);
+            });
+            var result = json is null ? null : JsonSerializer.Deserialize(json, ContractsJsonContext.Default.IdeasDto);
+            return Results.Json(new IdeasResponse(status, result, jobId), ContractsJsonContext.Default.IdeasResponse);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
         app.MapPost("/api/decks/guide", async (GuideRequest request, ClaimsPrincipal user, IndexHost host, IClaude claude, AiJobs jobs, ExternalProviders providers, CancellationToken ct) =>
         {
-            var (ctx, error) = await ContextAsync(host, request.UnitId, request.Cards, request.Format, request.Lang, null, null, null, user, null, ct);
-            if (ctx is null) return error!;
-            var key = AiJobs.Key(GuidePrompt.Version, claude.Model, DeckMapper.LangCode(ctx.Lang), FormatKey(ctx.Format), ctx.Unit.Id, ListKey(ctx.List));
+            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
+            var (list, error) = ParseList(host, request.Cards);
+            if (list is null) return error!;
+            var lang = DeckMapper.ParseLang(request.Lang);
+            var format = AnalyzeEndpoints.ParseFormat(request.Format);
+            var plan = DeckMapper.FromPlan(request.Plan);
+            var key = AiJobs.Key(GuidePrompt.Version, claude.Model, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), ListKey(list), PlanKey(plan));
 
             if (!request.Refresh && await jobs.CachedAsync(key, ct) is { } cached)
                 return Guide(new GuideResponse("ready", JsonSerializer.Deserialize(cached.Json, ContractsJsonContext.Default.GuideDto)));
@@ -96,8 +131,10 @@ public static class DeckToolsEndpoints
             if (refusal is not null) return Guide(new GuideResponse(refusal));
 
             var texts = await host.TextsAsync();
-            var brief = DeckBrief.Of(ctx.Deck, host.Index!, texts, ctx.Format);
-            var lang = ctx.Lang;
+            var lists = new DeckLists(host.Index!, texts);
+            var colors = list.Where(x => !x.Card.IsBasicLand).Aggregate(Color.None, (c, x) => c | x.Card.Identity);
+            var (stats, _) = lists.Evaluate(list, colors, format, new Collection([], new MatchReport()), WildcardBudget.None, plan);
+            var brief = DeckBrief.Of(list, colors, stats, plan, texts, format);
             var job = jobs.Start(key, "guide", userId, async token =>
             {
                 var answer = await claude.AskAsync(GuidePrompt.System(lang), GuidePrompt.Schema(brief.Ids), GuidePrompt.Input(brief), token);
@@ -108,178 +145,24 @@ public static class DeckToolsEndpoints
             return Guide(new GuideResponse("running", JobId: job.Id));
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
-        app.MapPost("/api/decks/improve", async (ImproveRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, IClaude claude, AiJobs jobs, ExternalProviders providers, CancellationToken ct) =>
-        {
-            var b = request.Budget ?? new WildcardsDto(0, 0, 0, 0);
-            if (new[] { b.Common, b.Uncommon, b.Rare, b.Mythic }.Any(n => n is < 0 or > MaxBudgetPerRarity) || request.MaxChanges is < 1 or > MaxChanges)
-                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"Budget: 0-{MaxBudgetPerRarity} per rarity; changes: 1-{MaxChanges}.");
-            var (ctx, error) = await ContextAsync(host, request.UnitId, request.Cards, request.Format, request.Lang, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
-            if (ctx is null) return error!;
-
-            var index = host.Index!;
-            var texts = await host.TextsAsync();
-            // A deck built card by card gets its lands from the engine, takes cards that add no links (removal, card draw) and never
-            // loses the cards the player pinned.
-            var building = CustomDecks.TryParseUnitId(ctx.Unit.Id, out _);
-            var options = new ImproveOptions
-            {
-                Budget = new WildcardBudget(b.Common, b.Uncommon, b.Rare, b.Mythic),
-                MaxChanges = request.MaxChanges,
-                MaxMana = building ? 0 : 8,
-                RequireGain = !building,
-                Text = texts.Count > 0 ? card => texts.Get(card.Id) : null,
-            };
-            var pinned = (request.Keep ?? []).Select(host.FindCard).OfType<Card>().ToList();
-            var improver = new DeckImprover(index, index.Meta.Settings);
-            var improvement = improver.Suggest(ctx.Deck, ctx.Collection, ctx.Format, options, pinned);
-            var owned = Owned(ctx.Collection);
-            var additions = improvement.Menu.Select(a => ToAddition(a, owned, index, ctx.Lang)).ToList();
-            var plan = improvement.Plan.Select(a => ToAddition(a, owned, index, ctx.Lang)).ToList();
-            ImproveResponse Response(string status, ReviewDto? review = null, string? jobId = null)
-                => new(ctx.Deck.Synergy, additions, plan, status, review, jobId);
-
-            if (!request.Review || (improvement.Menu.Count == 0 && !building)) return Improve(Response("off"));
-            var menuKey = string.Join(';', improvement.Menu.Select(a => $"{a.Id}:{a.Card.Id}x{a.Copies}c{a.Craft}"));
-            var key = AiJobs.Key(building ? BuildPrompt.Version : ReviewPrompt.Version, claude.Model, DeckMapper.LangCode(ctx.Lang), FormatKey(ctx.Format), ctx.Unit.Id,
-                ListKey(ctx.List), $"{b.Common}/{b.Uncommon}/{b.Rare}/{b.Mythic}/{request.MaxChanges}", menuKey, string.Join(',', pinned.Select(c => c.Id).Order()));
-            if (await jobs.CachedAsync(key, ct) is { } cached)
-                return Improve(Response("ready", JsonSerializer.Deserialize(cached.Json, ContractsJsonContext.Default.ReviewDto)));
-            if (jobs.Running(key) is { } running) return Improve(Response("running", jobId: running.Id));
-            var (userId, refusal) = await MayAskAsync(user, claude, jobs, providers, ct);
-            if (refusal is not null) return Improve(Response(refusal));
-
-            var brief = DeckBrief.Of(ctx.Deck, index, texts, ctx.Format);
-            var lang = ctx.Lang;
-            var deck = ctx.Deck;
-            var collection = ctx.Collection;
-            var format = ctx.Format;
-            var menu = improvement.Menu;
-            var unit = ctx.Unit;
-            var job = jobs.Start(key, "review", userId, async token =>
-            {
-                ReviewDto review;
-                if (building)
-                {
-                    // Never more cards than the player asked for, and never more than the deck has room for.
-                    var free = Math.Clamp(DeckAssembler.DeckSize - deck.TotalCards, 0, options.MaxChanges);
-                    var answer = await claude.AskAsync(BuildPrompt.System(lang), BuildPrompt.Schema(menu.Select(a => a.Id).ToList(), brief.Ids),
-                        BuildPrompt.Input(brief, free, pinned.Select(c => c.Name).ToList(), menu, options, OwnedSpells(collection, unit, format, deck), index, texts), token);
-                    var read = BuildPrompt.Read(answer, menu, brief);
-                    // Named cards count only when the card data allows them in this deck; the engine then treats them like its own.
-                    var dropped = new List<string>();
-                    var named = new List<(Addition Addition, string Why)>();
-                    foreach (var n in read.Named)
-                    {
-                        var card = FindNamed(host, n.Name);
-                        var fromMenu = card is null ? null : menu.FirstOrDefault(a => a.Card.Id == card.Id);
-                        if (fromMenu is not null) named.Add((fromMenu with { Copies = n.Copies }, n.Why));
-                        else if (card is null || card.IsLand || !Colors.IsSubsetOf(card.Identity, unit.Colors) || (format is { } f && !card.IsLegal(f))) dropped.Add(n.Name);
-                        else named.Add((new Addition("n" + (named.Count + 1), SwapKind.Synergy, card, n.Copies, 0, Rarity.Common, 0, 0, 0, false), n.Why));
-                    }
-                    var keep = pinned.Concat(read.Keep.Select(name => deck.Spells.Concat(deck.NonbasicLands).First(e => e.Card.Name == name).Card)).ToList();
-                    var ordered = read.Picks.Concat(named).ToList();
-                    var chosen = improver.Select(deck, collection, format, ordered.Select(p => p.Addition), keep, options);
-                    // Named cards that did not fit with the picks (budget, card count) stay on offer, as they could come in alone.
-                    var others = new List<ReviewPickDto>();
-                    foreach (var (addition, text) in named)
-                    {
-                        if (chosen.Any(c => c.Card.Id == addition.Card.Id)) continue;
-                        var alone = improver.Select(deck, collection, format, [addition], keep, options);
-                        if (alone.Count == 0) dropped.Add(addition.Card.Name);
-                        else others.Add(new ReviewPickDto(ToAddition(alone[0] with { Id = addition.Id }, owned, index, lang), text));
-                    }
-                    var why = new Dictionary<string, string>(StringComparer.Ordinal);
-                    foreach (var (addition, text) in ordered) why.TryAdd(addition.Id, text);
-                    review = new ReviewDto(
-                        read.Summary,
-                        chosen.Select(a => new ReviewPickDto(ToAddition(a, owned, index, lang), why.GetValueOrDefault(a.Id, ""))).ToList(),
-                        read.Keep,
-                        read.Flags.Select(f => new ReviewPickDto(ToAddition(f.Addition, owned, index, lang), f.Why)).ToList(),
-                        DateTime.UtcNow,
-                        dropped.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-                        others);
-                }
-                else
-                {
-                    var answer = await claude.AskAsync(ReviewPrompt.System(lang), ReviewPrompt.Schema(menu.Select(a => a.Id).ToList(), brief.Ids),
-                        ReviewPrompt.Input(brief, menu, options, index, texts), token);
-                    var read = ReviewPrompt.Read(answer, menu, brief);
-                    // Claude's picks as they fit together, in Claude's order: budget, change limit, and its keeps never cut.
-                    var keep = pinned.Concat(read.Keep.Select(name => deck.Spells.Concat(deck.NonbasicLands).First(e => e.Card.Name == name).Card)).ToList();
-                    var chosen = improver.Select(deck, collection, format, read.Picks.Select(p => p.Addition), keep, options);
-                    var why = read.Picks.ToDictionary(p => p.Addition.Id, p => p.Why, StringComparer.Ordinal);
-                    review = new ReviewDto(
-                        read.Summary,
-                        chosen.Select(a => new ReviewPickDto(ToAddition(a, owned, index, lang), why.GetValueOrDefault(a.Id, ""))).ToList(),
-                        read.Keep,
-                        read.Flags.Select(f => new ReviewPickDto(ToAddition(f.Addition, owned, index, lang), f.Why)).ToList(),
-                        DateTime.UtcNow);
-                }
-                return JsonSerializer.Serialize(review, ContractsJsonContext.Default.ReviewDto);
-            });
-            return Improve(Response("running", jobId: job.Id));
-        }).AddEndpointFilter<RequireXhrHeaderFilter>();
-
         app.MapGet("/api/ai/jobs/{id}", (string id, AiJobs jobs) =>
         {
             var job = jobs.Get(id);
             if (job is null) return Results.NotFound();
             var status = job.Status;
-            GuideDto? guide = null;
-            ReviewDto? review = null;
-            if (status == "done")
-            {
-                var json = job.Answer.Result;
-                if (job.Kind == "guide") guide = JsonSerializer.Deserialize(json, ContractsJsonContext.Default.GuideDto);
-                else review = JsonSerializer.Deserialize(json, ContractsJsonContext.Default.ReviewDto);
-            }
-            return Results.Json(new AiJobDto(status, job.Kind, guide, review, job.Error), ContractsJsonContext.Default.AiJobDto);
+            var json = status == "done" ? job.Answer.Result : null;
+            var dto = new AiJobDto(
+                status,
+                job.Kind,
+                json is not null && job.Kind == "guide" ? JsonSerializer.Deserialize(json, ContractsJsonContext.Default.GuideDto) : null,
+                json is not null && job.Kind == "build" ? JsonSerializer.Deserialize(json, ContractsJsonContext.Default.DesignDto) : null,
+                json is not null && job.Kind == "suggest" ? JsonSerializer.Deserialize(json, ContractsJsonContext.Default.ChangesDto) : null,
+                json is not null && job.Kind == "ideas" ? JsonSerializer.Deserialize(json, ContractsJsonContext.Default.IdeasDto) : null,
+                job.Error);
+            return Results.Json(dto, ContractsJsonContext.Default.AiJobDto);
         });
 
-        app.MapGet("/api/saved-decks", async (string? lang, ClaimsPrincipal user, IndexHost host, AppDbContext db, CancellationToken ct) =>
-        {
-            var userId = CollectionEndpoints.UserId(user);
-            if (userId == Guid.Empty) return Results.Unauthorized();
-            var language = DeckMapper.ParseLang(lang);
-            var engine = host.IsReady ? new DeckEngine(host.Index!) : null;
-            var saved = await db.SavedDecks.AsNoTracking().Where(d => d.UserId == userId).OrderByDescending(d => d.UpdatedAt).ToListAsync(ct);
-            var list = saved.Select(d => ToSaved(d, engine, language)).ToList();
-            return Results.Json(list, ContractsJsonContext.Default.IReadOnlyListSavedDeckDto);
-        });
-
-        app.MapPut("/api/saved-decks/{unitId}", async (string unitId, SaveDeckRequest request, ClaimsPrincipal user, IndexHost host, AppDbContext db, string? lang, CancellationToken ct) =>
-        {
-            var userId = CollectionEndpoints.UserId(user);
-            if (userId == Guid.Empty) return Results.Unauthorized();
-            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
-            var engine = new DeckEngine(host.Index!);
-            if (engine.Units.All(u => u.Id != unitId)) return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Unknown deck.");
-            var (list, error) = ParseList(host, request.Cards);
-            if (list is null) return error!;
-
-            var now = DateTime.UtcNow;
-            var cards = JsonSerializer.Serialize(list.Select(x => new DeckCardDto(x.Card.Name, x.Copies)).ToList(), ContractsJsonContext.Default.IReadOnlyListDeckCardDto);
-            var deck = await db.SavedDecks.FirstOrDefaultAsync(d => d.UserId == userId && d.UnitId == unitId, ct);
-            if (deck is null)
-            {
-                deck = new SavedDeck { UserId = userId, UnitId = unitId, CreatedAt = now };
-                db.SavedDecks.Add(deck);
-            }
-            deck.Format = string.IsNullOrWhiteSpace(request.Format) ? null : request.Format.Trim().ToLowerInvariant();
-            deck.CardsJson = cards;
-            deck.UpdatedAt = now;
-            await db.SaveChangesAsync(ct);
-            return Results.Json(ToSaved(deck, engine, DeckMapper.ParseLang(lang)), ContractsJsonContext.Default.SavedDeckDto);
-        }).AddEndpointFilter<RequireXhrHeaderFilter>();
-
-        app.MapDelete("/api/saved-decks/{unitId}", async (string unitId, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
-        {
-            var userId = CollectionEndpoints.UserId(user);
-            if (userId == Guid.Empty) return Results.Unauthorized();
-            await db.SavedDecks.Where(d => d.UserId == userId && d.UnitId == unitId).ExecuteDeleteAsync(ct);
-            return Results.NoContent();
-        }).AddEndpointFilter<RequireXhrHeaderFilter>();
-
+        // A deck list as the app shows it: owned copies, curve, sources, checks; with lands, a mana base fills it first.
         app.MapPost("/api/decks/complete", async (CompleteDeckRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
@@ -287,13 +170,35 @@ public static class DeckToolsEndpoints
             if (list is null) return error!;
             var (collection, sourceError) = await CollectionAsync(host, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
             if (collection is null) return sourceError!;
-            var index = host.Index!;
+            var format = AnalyzeEndpoints.ParseFormat(request.Format);
+            var plan = DeckMapper.FromPlan(request.Plan);
             // The deck's colors: the ones picked, and every color its cards need.
-            var colors = Colors.Parse(request.Colors);
-            foreach (var (card, _) in list)
-                if (!card.IsBasicLand) colors |= card.Identity;
-            var deck = new DeckEngine(index).Complete(CustomDecks.Unit(index, colors), list, collection, AnalyzeEndpoints.ParseFormat(request.Format), request.Lands != false);
-            return Results.Json(DeckMapper.ToDeck(deck, index, DeckMapper.ParseLang(request.Lang)), ContractsJsonContext.Default.DeckDto);
+            var colors = list.Where(x => !x.Card.IsBasicLand).Aggregate(ParseColors(request.Colors) ?? Color.None, (c, x) => c | x.Card.Identity);
+            var lists = new DeckLists(host.Index!, await host.TextsAsync());
+            if (request.Lands != false && colors != Color.None) list = lists.WithManaBase(list, colors, collection, format, request.LandCount ?? plan?.Lands ?? 0, plan?.Pace);
+            // Copies not owned are the ones to craft, so the checks only count them against the rules, not against a budget.
+            var (stats, checks) = lists.Evaluate(list, colors, format, collection, new WildcardBudget(99, 99, 99, 99), plan);
+            return Results.Json(DeckMapper.ToDeck(list, colors, stats, checks, collection, plan, DeckMapper.ParseLang(request.Lang)), ContractsJsonContext.Default.DeckDto);
+        }).AddEndpointFilter<RequireXhrHeaderFilter>();
+
+        // A deck list pasted from MTG Arena (or Moxfield, Archidekt), read the way a collection import reads it; nothing is kept.
+        app.MapPost("/api/decks/parse", (ParseDeckRequest request, IndexHost host) =>
+        {
+            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
+            var text = request.Text ?? "";
+            if (text.Length > AnalyzeEndpoints.MaxTextChars) return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: "too-long");
+            var list = TextListParser.ReadDeck(text);
+            if (list.Deck.Count == 0) return Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "empty");
+            var found = new CollectionMatcher(host.Index!, host.Sets, host.ArenaIds).Match(list.Deck);
+            var cards = found.Cards.OrderBy(o => o.Printings.Min(p => p.Line)).Select(o => new DeckCardDto(o.Card.Name, o.Quantity)).ToList();
+            if (cards.Count == 0) return Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "no-cards");
+            var sideboard = list.Sideboard
+                .Where(r => r.Quantity > 0)
+                .GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new DeckCardDto(g.First().Name, g.Sum(r => r.Quantity)))
+                .ToList();
+            var unmatched = found.Report.Unmatched.Select(u => new UnmatchedDto(u.Line, u.Name, u.Quantity, u.Suggestion)).ToList();
+            return Results.Json(new ParsedDeckDto(list.Name, cards, sideboard, unmatched), ContractsJsonContext.Default.ParsedDeckDto);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
         app.MapGet("/api/custom-decks", async (ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
@@ -319,64 +224,6 @@ public static class DeckToolsEndpoints
             return Results.Json(ToCustom(deck), ContractsJsonContext.Default.CustomDeckDto, statusCode: StatusCodes.Status201Created);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
-        // A deck list pasted from MTG Arena (or Moxfield, Archidekt) kept as a deck of one's own: its cards are looked up the way a
-        // collection import looks them up, the sideboard stays out, and nothing is pinned, so suggestions may still cut cards.
-        // With "into" the list replaces the cards of that deck instead, which is how the deck is edited as text.
-        app.MapPost("/api/custom-decks/import", async (ImportDeckRequest request, ClaimsPrincipal user, IndexHost host, AppDbContext db, CancellationToken ct) =>
-        {
-            var userId = CollectionEndpoints.UserId(user);
-            if (userId == Guid.Empty) return Results.Unauthorized();
-            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
-            var text = request.Text ?? "";
-            if (text.Length > AnalyzeEndpoints.MaxTextChars) return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: "too-long");
-            var list = TextListParser.ReadDeck(text);
-            if (list.Deck.Count == 0) return Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "empty");
-
-            var found = new CollectionMatcher(host.Index!, host.Sets, host.ArenaIds).Match(list.Deck);
-            var cards = found.Cards
-                .OrderBy(o => o.Printings.Min(p => p.Line))
-                .Select(o => new DeckCardDto(o.Card.Name, o.Quantity))
-                .ToList();
-            if (cards.Count == 0) return Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "no-cards");
-
-            CustomDeck deck;
-            if (request.Into is { } into)
-            {
-                var target = await db.CustomDecks.FirstOrDefaultAsync(d => d.Id == into && d.UserId == userId, ct);
-                if (target is null) return Results.NotFound();
-                // The list replaces the cards only: the deck keeps its own name, colors and format, and the pins still in it.
-                var pinned = JsonSerializer.Deserialize(target.PinnedJson, ContractsJsonContext.Default.IReadOnlyListString) ?? [];
-                var (changed, changeError) = ReadCustom(host, new SaveCustomDeckRequest(target.Name, target.Colors, cards, pinned, target.Format));
-                if (changed is null) return changeError!;
-                target.CardsJson = changed.CardsJson;
-                target.PinnedJson = changed.PinnedJson;
-                target.UpdatedAt = DateTime.UtcNow;
-                deck = target;
-            }
-            else
-            {
-                var name = (list.Name ?? request.Name ?? "").Trim();
-                if (name.Length == 0) name = "Imported deck";
-                var (created, createError) = ReadCustom(host, new SaveCustomDeckRequest(name.Length > 100 ? name[..100] : name, "", cards, [], null));
-                if (created is null) return createError!;
-                created.Id = Guid.NewGuid();
-                created.UserId = userId;
-                created.CreatedAt = created.UpdatedAt = DateTime.UtcNow;
-                db.CustomDecks.Add(created);
-                deck = created;
-            }
-            await db.SaveChangesAsync(ct);
-
-            var sideboard = list.Sideboard
-                .Where(r => r.Quantity > 0)
-                .GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new DeckCardDto(g.First().Name, g.Sum(r => r.Quantity)))
-                .ToList();
-            var unmatched = found.Report.Unmatched.Select(u => new UnmatchedDto(u.Line, u.Name, u.Quantity, u.Suggestion)).ToList();
-            return Results.Json(new ImportDeckResponse(ToCustom(deck), sideboard, unmatched), ContractsJsonContext.Default.ImportDeckResponse,
-                statusCode: request.Into is null ? StatusCodes.Status201Created : StatusCodes.Status200OK);
-        }).AddEndpointFilter<RequireXhrHeaderFilter>();
-
         app.MapPut("/api/custom-decks/{id:guid}", async (Guid id, SaveCustomDeckRequest request, ClaimsPrincipal user, IndexHost host, AppDbContext db, CancellationToken ct) =>
         {
             var userId = CollectionEndpoints.UserId(user);
@@ -391,6 +238,7 @@ public static class DeckToolsEndpoints
             deck.Format = changed.Format;
             deck.CardsJson = changed.CardsJson;
             deck.PinnedJson = changed.PinnedJson;
+            deck.PlanJson = changed.PlanJson;
             deck.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
             return Results.Json(ToCustom(deck), ContractsJsonContext.Default.CustomDeckDto);
@@ -407,43 +255,18 @@ public static class DeckToolsEndpoints
         return app;
     }
 
-    private sealed record DeckContext(AnalysisUnit Unit, List<(Card Card, int Copies)> List, Collection Collection, Deck Deck, Format? Format, Language Lang);
-
-    /// <summary>The unit, the parsed list, the owned cards (none without a source) and the deck of the list.</summary>
-    private static async Task<(DeckContext? Context, IResult? Error)> ContextAsync(
-        IndexHost host, string? unitId, IReadOnlyList<DeckCardDto>? cards, string? formatKey, string? langCode,
-        string? text, string? provider, IReadOnlyList<Guid>? collectionIds, ClaimsPrincipal user, CollectionsService? collections, CancellationToken ct)
+    /// <summary>
+    /// The answer to a Claude question: kept under <paramref name="key"/> (unless <paramref name="refresh"/>), the job answering it now,
+    /// or a new one; or why Claude cannot be asked ("unavailable", "signin", "limit").
+    /// </summary>
+    private static async Task<(string Status, string? Json, string? JobId)> AnswerAsync(string key, string kind, bool refresh, ClaimsPrincipal user, IClaude claude,
+        AiJobs jobs, ExternalProviders providers, CancellationToken ct, Func<CancellationToken, Task<string>> run)
     {
-        if (!host.IsReady) return (null, Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error));
-        var engine = new DeckEngine(host.Index!);
-        var unit = CustomDecks.TryParseUnitId(unitId, out var customColors)
-            ? CustomDecks.Unit(host.Index!, customColors)
-            : engine.Units.FirstOrDefault(u => string.Equals(u.Id, unitId, StringComparison.Ordinal));
-        if (unit is null) return (null, Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Unknown deck."));
-        var (list, error) = ParseList(host, cards);
-        if (list is null) return (null, error);
-
-        var (collection, sourceError) = await CollectionAsync(host, text, provider, collectionIds, user, collections, ct);
-        if (collection is null) return (null, sourceError);
-        var format = AnalyzeEndpoints.ParseFormat(formatKey);
-        var deck = engine.Evaluate(unit, list, collection, format);
-        return (new DeckContext(unit, list, collection, deck, format, DeckMapper.ParseLang(langCode)), null);
-    }
-
-    private static (List<(Card Card, int Copies)>? List, IResult? Error) ParseList(IndexHost host, IReadOnlyList<DeckCardDto>? cards)
-    {
-        if (cards is null || cards.Count == 0) return (null, Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "cards is required."));
-        if (cards.Count > MaxListEntries || cards.Sum(c => Math.Max(0, c.Copies)) > MaxListCopies)
-            return (null, Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: $"At most {MaxListEntries} cards and {MaxListCopies} copies."));
-        var list = new List<(Card, int)>(cards.Count);
-        foreach (var c in cards)
-        {
-            if (c.Copies <= 0) continue;
-            var card = FindNamed(host, c.Name ?? "");
-            if (card is null) return (null, Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "unknown-card: " + c.Name));
-            list.Add((card, c.Copies));
-        }
-        return list.Count == 0 ? (null, Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "cards is empty.")) : (list, null);
+        if (!refresh && await jobs.CachedAsync(key, ct) is { } cached) return ("ready", cached.Json, null);
+        if (jobs.Running(key) is { } running) return ("running", null, running.Id);
+        var (userId, refusal) = await MayAskAsync(user, claude, jobs, providers, ct);
+        if (refusal is not null) return (refusal, null, null);
+        return ("running", null, jobs.Start(key, kind, userId, run).Id);
     }
 
     /// <summary>Who asks, or why Claude cannot be asked: "unavailable", "signin" (the server has sign-in and the user is out) or "limit".</summary>
@@ -456,17 +279,46 @@ public static class DeckToolsEndpoints
         return await jobs.UnderLimitAsync(userId, ct) ? (userId, null) : (userId, "limit");
     }
 
+    private static (List<(Card Card, int Copies)>? List, IResult? Error) ParseList(IndexHost host, IReadOnlyList<DeckCardDto>? cards)
+    {
+        if (cards is null || cards.Count == 0) return (null, Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "cards is required."));
+        if (cards.Count > MaxListEntries || cards.Sum(c => Math.Max(0, c.Copies)) > MaxListCopies)
+            return (null, Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: $"At most {MaxListEntries} cards and {MaxListCopies} copies."));
+        var list = new List<(Card, int)>(cards.Count);
+        foreach (var c in cards)
+        {
+            if (c.Copies <= 0) continue;
+            var card = NamedCards.Find(host.Index!, c.Name ?? "");
+            if (card is null) return (null, Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "unknown-card: " + c.Name));
+            var at = list.FindIndex(x => x.Item1.Id == card.Id);
+            if (at >= 0) list[at] = (card, list[at].Item2 + c.Copies);
+            else list.Add((card, c.Copies));
+        }
+        return list.Count == 0 ? (null, Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "cards is empty.")) : (list, null);
+    }
+
     /// <summary>The owned cards of the source (collection text or stored collections); none without a source.</summary>
     private static async Task<(Collection? Collection, IResult? Error)> CollectionAsync(
-        IndexHost host, string? text, string? provider, IReadOnlyList<Guid>? collectionIds, ClaimsPrincipal user, CollectionsService? collections, CancellationToken ct)
+        IndexHost host, string? text, string? provider, IReadOnlyList<Guid>? collectionIds, ClaimsPrincipal user, CollectionsService collections, CancellationToken ct)
     {
-        if (collections is null || (text is null && collectionIds is not { Count: > 0 })) return (new Collection([], new MatchReport()), null);
+        if (text is null && collectionIds is not { Count: > 0 }) return (new Collection([], new MatchReport()), null);
         var (parsed, error) = await AnalyzeEndpoints.SourceAsync(text, provider, collectionIds, user, collections, ct);
         if (error is not null || parsed is null) return (null, error ?? Results.Problem(statusCode: StatusCodes.Status400BadRequest));
         return (parsed.Error is null ? AnalyzeEndpoints.Match(host, parsed) : new Collection([], new MatchReport()), null);
     }
 
-    /// <summary>The name, colors, cards and pins of a custom deck as sent, with card names made canonical; or why they cannot be kept.</summary>
+    /// <summary>The owned cards a deck is built from: the source must be given and hold cards ("no-cards" otherwise).</summary>
+    private static async Task<(Collection? Collection, IResult? Error)> SourceCollectionAsync(
+        IndexHost host, string? text, string? provider, IReadOnlyList<Guid>? collectionIds, ClaimsPrincipal user, CollectionsService collections, CancellationToken ct)
+    {
+        if (text is null && collectionIds is not { Count: > 0 })
+            return (null, Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "text or collectionIds is required."));
+        var (collection, error) = await CollectionAsync(host, text, provider, collectionIds, user, collections, ct);
+        if (collection is null) return (null, error);
+        return collection.Cards.Count == 0 ? (null, Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "no-cards")) : (collection, null);
+    }
+
+    /// <summary>The name, colors, cards, pins and plan of a custom deck as sent, with card names made canonical; or why they cannot be kept.</summary>
     private static (CustomDeck? Deck, IResult? Error) ReadCustom(IndexHost host, SaveCustomDeckRequest request)
     {
         var name = (request.Name ?? "").Trim();
@@ -478,13 +330,14 @@ public static class DeckToolsEndpoints
         {
             var (list, error) = ParseList(host, request.Cards);
             if (list is null) return (null, error);
-            cards = list.GroupBy(x => x.Card.Name).Select(g => new DeckCardDto(g.Key, g.Sum(x => x.Copies))).ToList();
+            cards = list.Select(x => new DeckCardDto(x.Card.Name, x.Copies)).ToList();
         }
         var pinned = (request.Pinned ?? []).Select(host.FindCard).OfType<Card>().Select(c => c.Name).Where(n => cards.Any(c => c.Name == n)).Distinct().ToList();
         var picked = Colors.Parse(colors);
         var format = (request.Format ?? "").Trim().ToLowerInvariant();
         if (format.Length > 0 && AnalyzeEndpoints.ParseFormat(format) is null)
             return (null, Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "format is not one this app knows."));
+        var plan = DeckMapper.FromPlan(request.Plan);
         return (new CustomDeck
         {
             Name = name,
@@ -492,6 +345,7 @@ public static class DeckToolsEndpoints
             Format = format,
             CardsJson = JsonSerializer.Serialize<IReadOnlyList<DeckCardDto>>(cards, ContractsJsonContext.Default.IReadOnlyListDeckCardDto),
             PinnedJson = JsonSerializer.Serialize<IReadOnlyList<string>>(pinned, ContractsJsonContext.Default.IReadOnlyListString),
+            PlanJson = plan is null ? null : JsonSerializer.Serialize(DeckMapper.ToPlan(plan), ContractsJsonContext.Default.DeckPlanDto),
         }, null);
     }
 
@@ -502,88 +356,36 @@ public static class DeckToolsEndpoints
         string.IsNullOrEmpty(d.Format) ? null : d.Format,
         JsonSerializer.Deserialize(d.CardsJson, ContractsJsonContext.Default.IReadOnlyListDeckCardDto) ?? [],
         JsonSerializer.Deserialize(d.PinnedJson, ContractsJsonContext.Default.IReadOnlyListString) ?? [],
-        d.UpdatedAt);
+        d.UpdatedAt,
+        string.IsNullOrEmpty(d.PlanJson) ? null : JsonSerializer.Deserialize(d.PlanJson, ContractsJsonContext.Default.DeckPlanDto));
 
-    /// <summary>A card Claude named: the exact card name, else the card or face with that name in any case and punctuation.</summary>
-    private static Card? FindNamed(IndexHost host, string name)
-    {
-        if (host.FindCard(name) is { } exact) return exact;
-        var key = NameKey.Normalize(name);
-        return host.Index!.FindByName(key).FirstOrDefault() ?? host.Index.FindByFaceName(key).FirstOrDefault();
-    }
+    private static IResult? BadBudget(WildcardsDto? b)
+        => b is not null && new[] { b.Common, b.Uncommon, b.Rare, b.Mythic }.Any(n => n is < 0 or > MaxBudgetPerRarity)
+            ? Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"Budget: 0-{MaxBudgetPerRarity} per rarity.")
+            : null;
 
-    /// <summary>Owned spells in the deck's colors and format that the deck does not play yet, most copies first (at most 400).</summary>
-    private static List<(Card Card, int Copies)> OwnedSpells(Collection collection, AnalysisUnit unit, Format? format, Deck deck)
-    {
-        var inDeck = deck.Spells.Select(e => e.Card.Id).ToHashSet();
-        return collection.Cards
-            .Where(o => !o.Card.IsLand && !inDeck.Contains(o.Card.Id) && Colors.IsSubsetOf(o.Card.Identity, unit.Colors) && (format is not { } f || o.Card.IsLegal(f)))
-            .OrderByDescending(o => o.Quantity).ThenBy(o => o.Card.Name, StringComparer.Ordinal)
-            .Take(400)
-            .Select(o => (o.Card, Math.Min(4, o.Quantity)))
-            .ToList();
-    }
+    private static WildcardBudget Budget(WildcardsDto? b) => b is null ? WildcardBudget.None : new WildcardBudget(b.Common, b.Uncommon, b.Rare, b.Mythic);
 
-    private static Dictionary<int, int> Owned(Collection collection)
-    {
-        var owned = new Dictionary<int, int>(collection.Cards.Count);
-        foreach (var o in collection.Cards) owned[o.Card.Id] = o.Quantity;
-        return owned;
-    }
-
-    public static AdditionDto ToAddition(Addition a, IReadOnlyDictionary<int, int> owned, CardIndex index, Language lang)
-    {
-        var pl = lang == Language.Pl;
-        string reason;
-        if (a.Kind == SwapKind.Mana)
-        {
-            reason = pl ? $"+{a.SourceGain} źródeł many" : $"+{a.SourceGain} mana sources";
-            if (a.Tapped) reason += pl ? " · wchodzi tapnięty" : " · enters tapped";
-        }
-        else
-        {
-            var links = Texts.Links(a.LinkThemes, index, lang);
-            reason = (pl ? $"współgra z {a.Links} kartami" : $"works with {a.Links} cards") + (links.Length > 0 ? " · " + links : "");
-        }
-        return new AdditionDto(
-            a.Id,
-            a.Kind == SwapKind.Mana ? "mana" : "synergy",
-            Card(a.Card),
-            a.Copies,
-            owned.GetValueOrDefault(a.Card.Id),
-            a.Craft,
-            DeckMapper.RarityKey(a.CraftRarity),
-            a.Links,
-            Math.Round(a.SynergyGain, 1),
-            a.SourceGain,
-            a.Tapped,
-            reason,
-            a.Cuts.Select(c => new DeckCardDto(c.Card.Name, c.Copies)).ToList());
-
-        static CardRefDto Card(Card card) => new(
-            card.Name,
-            card.ManaCostText,
-            card.TypeLine,
-            CardImages.Url(card),
-            CardImages.Url(card, "normal"),
-            card.HasBackFace ? CardImages.Url(card, "normal", back: true) : null);
-    }
-
-    private static SavedDeckDto ToSaved(SavedDeck d, DeckEngine? engine, Language lang)
-    {
-        var unit = engine?.Units.FirstOrDefault(u => u.Id == d.UnitId);
-        var cards = JsonSerializer.Deserialize(d.CardsJson, ContractsJsonContext.Default.IReadOnlyListDeckCardDto) ?? [];
-        return new SavedDeckDto(d.UnitId, unit?.Archetype.Name.Get(lang) ?? d.UnitId, unit?.ColorCode ?? "", d.Format, cards, d.UpdatedAt);
-    }
+    /// <summary>WUBRG letters as colors; null for none (Claude chooses).</summary>
+    private static Color? ParseColors(string? code) => Colors.Parse(code) is var c && c != Color.None ? c : null;
 
     /// <summary>The list in a canonical order: the same cards in any order are the same deck.</summary>
     private static string ListKey(IEnumerable<(Card Card, int Copies)> list)
         => string.Join(',', list.GroupBy(x => x.Card.Id).Select(g => (Id: g.Key, Copies: g.Sum(x => x.Copies))).OrderBy(x => x.Id)
             .Select(x => x.Id.ToString(CultureInfo.InvariantCulture) + "x" + x.Copies.ToString(CultureInfo.InvariantCulture)));
 
+    /// <summary>Every owned card and its copies: another collection is another question.</summary>
+    private static string CollectionKey(Collection collection)
+        => string.Join(',', collection.CardsById.Select(o => o.Card.Id.ToString(CultureInfo.InvariantCulture) + "x" + o.Quantity.ToString(CultureInfo.InvariantCulture)));
+
+    private static string PlanKey(DeckPlan? plan)
+        => plan is null ? "" : JsonSerializer.Serialize(DeckMapper.ToPlan(plan), ContractsJsonContext.Default.DeckPlanDto);
+
+    private static string BudgetKey(WildcardBudget b) => $"{b.Common}/{b.Uncommon}/{b.Rare}/{b.Mythic}";
+
+    private static string ColorsKey(Color? colors) => colors is { } c ? Colors.ToCode(c) : "open";
+
     private static string FormatKey(Format? format) => format is { } f ? Formats.Key(f) : "any";
 
     private static IResult Guide(GuideResponse response) => Results.Json(response, ContractsJsonContext.Default.GuideResponse);
-
-    private static IResult Improve(ImproveResponse response) => Results.Json(response, ContractsJsonContext.Default.ImproveResponse);
 }

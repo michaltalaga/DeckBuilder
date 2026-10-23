@@ -2,7 +2,7 @@ namespace DeckBuilder.Core.Index;
 
 /// <summary>
 /// Columnar card index (struct of arrays). Every array has one entry per card unless noted;
-/// faces and tags use CSR offsets (N+1 entries) into flat value arrays.
+/// faces use CSR offsets (N+1 entries) into flat value arrays.
 /// </summary>
 public sealed class IndexDocument
 {
@@ -32,23 +32,8 @@ public sealed class IndexDocument
     public string[] FaceName { get; set; } = [];
     public string[] FaceCost { get; set; } = [];
     public string[] FaceType { get; set; } = [];
-    public int[] TagOff { get; set; } = [];
-    public int[] TagVal { get; set; } = [];
     /// <summary>Lowest rarity among the card's MTG Arena printings, -1 when it is not on Arena; empty in indexes built before it existed.</summary>
     public int[] ArenaRarity { get; set; } = [];
-    /// <summary>Card rating 0-10, -1 when unrated; empty in an index built without ratings.</summary>
-    public int[] Rating { get; set; } = [];
-    /// <summary>Archetype ids of the fit columns.</summary>
-    public string[] FitKeys { get; set; } = [];
-    /// <summary>Fit 0-10 per card and archetype, row-major (Count × FitKeys.Length), -1 when unrated; empty without ratings.</summary>
-    public int[] Fit { get; set; } = [];
-
-    public const int TagIdShift = 12;
-    public const int RuleIdShift = 2;
-    public const int RuleIdMask = 0x3FF;
-    public const int SourceMask = 0x3;
-
-    public static int EncodeTag(int tagId, int ruleId, int sources) => (tagId << TagIdShift) | ((ruleId & RuleIdMask) << RuleIdShift) | (sources & SourceMask);
 
     /// <summary>A self-contained copy holding only the given cards, renumbered 0..n-1 in the given order.</summary>
     public IndexDocument Slice(IReadOnlyList<int> ids)
@@ -77,22 +62,12 @@ public sealed class IndexDocument
             Number = new string[n],
             Layout = new int[n],
             FaceOff = new int[n + 1],
-            TagOff = new int[n + 1],
         };
         var faceName = new List<string>();
         var faceCost = new List<string>();
         var faceType = new List<string>();
-        var tagVal = new List<int>();
-        var stride = FitKeys.Length;
-        var rated = Rating.Length == Count;
         var arena = ArenaRarity.Length == Count;
         if (arena) doc.ArenaRarity = new int[n];
-        if (rated)
-        {
-            doc.Rating = new int[n];
-            doc.FitKeys = FitKeys;
-            doc.Fit = new int[n * stride];
-        }
         for (var k = 0; k < n; k++)
         {
             var i = ids[k];
@@ -120,21 +95,12 @@ public sealed class IndexDocument
                 faceCost.Add(FaceCost[f]);
                 faceType.Add(FaceType[f]);
             }
-            doc.TagOff[k] = tagVal.Count;
-            for (var t = TagOff[i]; t < TagOff[i + 1]; t++) tagVal.Add(TagVal[t]);
             if (arena) doc.ArenaRarity[k] = ArenaRarity[i];
-            if (rated)
-            {
-                doc.Rating[k] = Rating[i];
-                Array.Copy(Fit, i * stride, doc.Fit, k * stride, stride);
-            }
         }
         doc.FaceOff[n] = faceName.Count;
-        doc.TagOff[n] = tagVal.Count;
         doc.FaceName = faceName.ToArray();
         doc.FaceCost = faceCost.ToArray();
         doc.FaceType = faceType.ToArray();
-        doc.TagVal = tagVal.ToArray();
         return doc;
     }
 }

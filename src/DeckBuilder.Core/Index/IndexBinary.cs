@@ -10,8 +10,11 @@ namespace DeckBuilder.Core.Index;
 public static class IndexBinary
 {
     private static readonly byte[] Magic = "DBIX"u8.ToArray();
-    /// <summary>2 added the rating columns, 3 the Arena rarity column; older files still load without them.</summary>
-    private const int FormatVersion = 3;
+    /// <summary>
+    /// 2 added the rating columns, 3 the Arena rarity column, 4 dropped the tag and rating columns; older files still load (without what
+    /// they lack, and with what 4 dropped skipped).
+    /// </summary>
+    private const int FormatVersion = 4;
 
     public static byte[] Write(IndexDocument doc)
     {
@@ -44,11 +47,6 @@ public static class IndexBinary
             WriteStrings(w, doc.FaceName);
             WriteStringTable(w, doc.FaceCost);
             WriteStringTable(w, doc.FaceType);
-            WriteInts(w, doc.TagOff);
-            WriteInts(w, doc.TagVal);
-            WriteInts(w, doc.Rating);
-            WriteStrings(w, doc.FitKeys);
-            WriteInts(w, doc.Fit);
             WriteInts(w, doc.ArenaRarity);
         }
         return stream.ToArray();
@@ -90,13 +88,17 @@ public static class IndexBinary
         doc.FaceName = ReadStrings(r);
         doc.FaceCost = ReadStringTable(r);
         doc.FaceType = ReadStringTable(r);
-        doc.TagOff = ReadInts(r);
-        doc.TagVal = ReadInts(r);
-        if (format >= 2)
+        if (format < 4)
         {
-            doc.Rating = ReadInts(r);
-            doc.FitKeys = ReadStrings(r);
-            doc.Fit = ReadInts(r);
+            // Tags (offsets, values), then from format 2 the ratings (rating, fit keys, fit): no longer used.
+            ReadInts(r);
+            ReadInts(r);
+            if (format >= 2)
+            {
+                ReadInts(r);
+                ReadStrings(r);
+                ReadInts(r);
+            }
         }
         if (format >= 3) doc.ArenaRarity = ReadInts(r);
         return doc;

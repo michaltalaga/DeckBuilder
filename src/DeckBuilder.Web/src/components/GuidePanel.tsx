@@ -4,7 +4,7 @@ import { signIn } from '../actions';
 import { deckList, splitCardRefs, waitForJob } from '../deckTools';
 import { formatAgo, useT } from '../i18n';
 import { useAppState } from '../store';
-import type { AiStatus, DeckDto, GuideDto } from '../types';
+import type { AiStatus, DeckDto, DeckPlanDto, GuideDto } from '../types';
 import { cardPreview } from './CardPreview';
 import { Icon } from './Icons';
 import ManaCost from './ManaCost';
@@ -16,11 +16,11 @@ type GuideState = { status: AiStatus | 'loading' | 'error'; guide?: GuideDto | n
 const guides = new Map<string, GuideDto>();
 
 /** "How to play": Claude's guide to the deck, written on request and kept on the server for everyone with the same list. */
-export default function GuidePanel({ deck, onOpenCard, format }: { deck: DeckDto; onOpenCard: (name: string) => void; format?: string | null }) {
+export default function GuidePanel({ deck, plan, onOpenCard, format }: { deck: DeckDto; plan: DeckPlanDto | null; onOpenCard: (name: string) => void; format?: string | null }) {
   const s = useAppState();
   const t = useT();
   const cards = useMemo(() => deckList(deck), [deck]);
-  const key = JSON.stringify([deck.id, s.lang, s.format, cards]);
+  const key = JSON.stringify([s.lang, format ?? s.format, cards, plan]);
   const [state, setGuideState] = useState<GuideState>(() => {
     const known = guides.get(key);
     return known ? { status: 'ready', guide: known } : { status: 'loading' };
@@ -31,7 +31,7 @@ export default function GuidePanel({ deck, onOpenCard, format }: { deck: DeckDto
     const id = ++run.current;
     const current = () => run.current === id;
     try {
-      const response = await api.deckGuide({ format: format ?? s.format, lang: s.lang, unitId: deck.id, cards, ...options });
+      const response = await api.deckGuide({ format: format ?? s.format, lang: s.lang, cards, plan, ...options });
       if (!current()) return;
       if (response.status === 'ready' && response.guide) {
         guides.set(key, response.guide);

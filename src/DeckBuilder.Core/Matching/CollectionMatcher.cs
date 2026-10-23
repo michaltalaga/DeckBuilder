@@ -5,19 +5,23 @@ using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Core.Matching;
 
-/// <summary>Matches export rows to index cards: Arena id, printing, Scryfall id, exact name, face name, then fuzzy name.</summary>
+/// <summary>
+/// Matches export rows to index cards: Arena id, exact name, face name, then fuzzy name. A row's set, collector number
+/// or Scryfall id does not pick a printing; the set only tells token sets apart.
+/// </summary>
 public sealed class CollectionMatcher
 {
     private const int Excluded = -2;
 
     private readonly CardIndex _index;
-    private readonly IPrintingLookup _lookup;
+    private readonly IReadOnlySet<string> _sets;
     private readonly ArenaIdMap _arenaIds;
 
-    public CollectionMatcher(CardIndex index, IPrintingLookup? lookup = null, ArenaIdMap? arenaIds = null)
+    /// <param name="sets">Set codes of the index's printings (its manifest's); without them every "t" + set code set counts as tokens.</param>
+    public CollectionMatcher(CardIndex index, IReadOnlySet<string>? sets = null, ArenaIdMap? arenaIds = null)
     {
         _index = index;
-        _lookup = lookup ?? NullPrintingLookup.Instance;
+        _sets = sets ?? new HashSet<string>();
         _arenaIds = arenaIds ?? ArenaIdMap.Empty;
     }
 
@@ -35,7 +39,7 @@ public sealed class CollectionMatcher
                 continue;
             }
 
-            var (cardId, method, printingId, distance) = Resolve(row, report);
+            var (cardId, method, distance) = Resolve(row, report);
             if (cardId == Excluded) continue;
             if (cardId < 0)
             {
@@ -53,7 +57,7 @@ public sealed class CollectionMatcher
 
             var card = _index.Cards[cardId];
             if (!owned.TryGetValue(cardId, out var entry)) owned[cardId] = entry = new OwnedCard(card);
-            entry.Add(new OwnedPrinting(row.Line, printingId ?? row.ScryfallId, row.SetCode, row.CollectorNumber, row.Finish, row.Quantity, method));
+            entry.Add(new OwnedPrinting(row.Line, row.ScryfallId, row.SetCode, row.CollectorNumber, row.Finish, row.Quantity, method));
             report.MatchedRows++;
             report.MatchedCopies += row.Quantity;
             report.ByMethod[method] = report.ByMethod.GetValueOrDefault(method) + 1;
@@ -65,48 +69,39 @@ public sealed class CollectionMatcher
         return new Collection(cards, report);
     }
 
-    private (int cardId, MatchMethod method, string? printingId, int distance) Resolve(CollectionRow row, MatchReport report)
+    private (int cardId, MatchMethod method, int distance) Resolve(CollectionRow row, MatchReport report)
     {
         // 0. MTG Arena card id (grpId). A printing the index has no Arena id for falls back to its name, when Arena gave one.
         if (row.ArenaId is { } arenaId)
         {
-            if (_arenaIds.TryResolve(arenaId, out var byArena)) return (byArena, MatchMethod.ArenaId, null, 0);
-            if (row.Name.Length == 0) return (-1, MatchMethod.ArenaId, null, 0);
+            if (_arenaIds.TryResolve(arenaId, out var byArena)) return (byArena, MatchMethod.ArenaId, 0);
+            if (row.Name.Length == 0) return (-1, MatchMethod.ArenaId, 0);
         }
 
-        // 1. Set code + collector number through a printing shard.
-        if (row.SetCode is not null && row.CollectorNumber is not null
-            && _lookup.TryResolve(row.SetCode, CollectorNumbers.Normalize(row.CollectorNumber), out var byPrinting, out var pid))
-            return (byPrinting, MatchMethod.Printing, pid, 0);
-
-        // 2. Scryfall id (resolvable only when the shard of its set is loaded).
-        if (row.ScryfallId is not null && _lookup.TryResolveId(row.ScryfallId, out var byId))
-            return (byId, MatchMethod.ScryfallId, row.ScryfallId, 0);
-
-        // Token sets ("t" + set code) that have no shard cannot be real cards.
-        if (row.SetCode is { Length: 4 } set && set[0] == 't' && !_lookup.HasSet(set))
+        // Token sets ("t" + set code) that the index has no printings in cannot be real cards.
+        if (row.SetCode is { Length: 4 } set && set[0] == 't' && !_sets.Contains(set))
         {
             report.Excluded.Add(new ExcludedRow(row.Line, row.Name, row.Quantity, "token"));
-            return (Excluded, MatchMethod.ExactName, null, 0);
+            return (Excluded, MatchMethod.ExactName, 0);
         }
 
-        // 3. Exact normalized name.
+        // 1. Exact normalized name.
         var key = NameKey.Normalize(row.Name);
         var exact = _index.FindByName(key);
-        if (exact.Count > 0) return (Pick(exact), MatchMethod.ExactName, null, 0);
+        if (exact.Count > 0) return (Pick(exact), MatchMethod.ExactName, 0);
 
-        // 4. A single face name of a multi-face card.
+        // 2. A single face name of a multi-face card.
         var byFace = _index.FindByFaceName(key);
-        if (byFace.Count > 0) return (Pick(byFace), MatchMethod.FaceName, null, 0);
+        if (byFace.Count > 0) return (Pick(byFace), MatchMethod.FaceName, 0);
 
         // Arena names are exact: a near miss is a different, digital-only card, not a typo.
-        if (row.ArenaId is not null) return (-1, MatchMethod.ExactName, null, 0);
+        if (row.ArenaId is not null) return (-1, MatchMethod.ExactName, 0);
 
-        // 5. Fuzzy.
+        // 3. Fuzzy.
         var (fuzzyId, distance) = FindFuzzy(key);
-        if (fuzzyId >= 0) return (fuzzyId, MatchMethod.Fuzzy, null, distance);
+        if (fuzzyId >= 0) return (fuzzyId, MatchMethod.Fuzzy, distance);
 
-        return (-1, MatchMethod.ExactName, null, 0);
+        return (-1, MatchMethod.ExactName, 0);
     }
 
     private static int Pick(IReadOnlyList<Card> candidates)

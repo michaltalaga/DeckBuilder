@@ -27,7 +27,6 @@ public sealed class IndexMeta
     public string ScryfallUpdatedAt { get; set; } = "";
     public string BuiltAt { get; set; } = "";
     public int CardCount { get; set; }
-    public int PrintingCount { get; set; }
     public TagInfo[] Tags { get; set; } = [];
     public RuleInfo[] Rules { get; set; } = [];
     public string[] Formats { get; set; } = [];
@@ -57,6 +56,6 @@ public sealed class IndexManifest
     public IndexFileInfo ArenaIds { get; set; } = new();
     /// <summary>Rules text by card index (texts.json.gz); an empty path in indexes built before it existed.</summary>
     public IndexFileInfo Texts { get; set; } = new();
-    /// <summary>Set codes that have a printing shard under &lt;version&gt;/printings/.</summary>
+    /// <summary>Set codes of the indexed printings; a "t" + set code set that is not among them holds tokens.</summary>
     public string[] Sets { get; set; } = [];
 }

@@ -122,9 +122,9 @@ public static class DeckMapper
             Texts.EntryReason(e, index, lang),
             e.Picks.Select(p => Texts.PickDetails(p, index, lang)).ToList(),
             card.Tags.Select(h => new TagDto(index.GetTag(h.TagId)?.Name.Get(lang) ?? h.TagId.ToString(CultureInfo.InvariantCulture), Texts.TagProvenance(h, index, lang))).ToList(),
-            CardImages.Url(card, e.Owned),
-            CardImages.Url(card, e.Owned, "normal"),
-            card.HasBackFace ? CardImages.Url(card, e.Owned, "normal", back: true) : null,
+            CardImages.Url(card),
+            CardImages.Url(card, "normal"),
+            card.HasBackFace ? CardImages.Url(card, "normal", back: true) : null,
             RarityKey(card.ArenaRarity ?? card.Rarity));
     }
 

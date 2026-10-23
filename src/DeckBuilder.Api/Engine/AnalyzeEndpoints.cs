@@ -86,10 +86,7 @@ public static class AnalyzeEndpoints
     }
 
     internal static Collection Match(IndexHost host, ParsedCollection parsed)
-    {
-        host.Lookup!.Preload(parsed.Rows.Where(r => r.SetCode is not null).Select(r => r.SetCode!));
-        return new CollectionMatcher(host.Index!, host.Lookup, host.ArenaIds).Match(parsed.Rows);
-    }
+        => new CollectionMatcher(host.Index!, host.Sets, host.ArenaIds).Match(parsed.Rows);
 
     internal static Format? ParseFormat(string? key) => Formats.TryParse(key, out var f) ? f : null;
 

@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 using DeckBuilder.DataBuild.Scryfall;
 using DeckBuilder.DataBuild.Tagging;
@@ -76,8 +75,6 @@ public sealed class ProcessedCard
     private static int Model_Count(Color c) => Core.Model.Colors.Count(c);
 }
 
-public sealed record PrintingRecord(string Set, string CollectorNumber, string OracleId, string PrintingId);
-
 /// <summary>A printing that exists on MTG Arena: its Arena card id (grpId), oracle id and name (the name places "A-" rebalanced cards).</summary>
 public sealed record ArenaPrinting(int ArenaId, string OracleId, string Name);
 
@@ -107,7 +104,7 @@ public sealed class CardProcessor
     }
 
     private readonly Dictionary<string, Aggregate> _byOracle = new(StringComparer.Ordinal);
-    private readonly List<PrintingRecord> _printings = new();
+    private readonly HashSet<string> _sets = new(StringComparer.Ordinal);
     private readonly List<ArenaPrinting> _arena = new();
     private readonly Dictionary<string, Rarity> _arenaRarity = new(StringComparer.Ordinal);
 
@@ -115,7 +112,8 @@ public sealed class CardProcessor
 
     public int PrintingsSeen { get; private set; }
 
-    public IReadOnlyList<PrintingRecord> Printings => _printings;
+    /// <summary>Set codes (lower case) of the printings that passed the filters: real sets, never token sets.</summary>
+    public IReadOnlyCollection<string> Sets => _sets;
 
     /// <summary>Every printing with an Arena id, including Alchemy rebalances and digital-only printings the index skips.</summary>
     public IReadOnlyList<ArenaPrinting> ArenaPrintings => _arena;
@@ -158,7 +156,7 @@ public sealed class CardProcessor
         }
 
         var paper = !card.Digital && (card.Games is null || card.Games.Length == 0 || card.Games.Contains("paper"));
-        _printings.Add(new PrintingRecord(card.Set.ToLowerInvariant(), CollectorNumbers.Normalize(card.CollectorNumber), oracleId, card.Id));
+        _sets.Add(card.Set.ToLowerInvariant());
 
         var score = CanonicalScore(card, paper);
         if (!_byOracle.TryGetValue(oracleId, out var agg))

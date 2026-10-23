@@ -138,10 +138,3 @@ public sealed class IndexDocument
         return doc;
     }
 }
-
-/// <summary>Value of one entry in a per-set printing shard: card index and Scryfall printing id.</summary>
-public sealed class PrintingEntry
-{
-    public int C { get; set; }
-    public string P { get; set; } = "";
-}

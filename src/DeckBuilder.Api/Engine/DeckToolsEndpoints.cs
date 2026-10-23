@@ -332,8 +332,7 @@ public static class DeckToolsEndpoints
             var list = TextListParser.ReadDeck(text);
             if (list.Deck.Count == 0) return Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "empty");
 
-            host.Lookup!.Preload(list.Deck.Where(r => r.SetCode is not null).Select(r => r.SetCode!));
-            var found = new CollectionMatcher(host.Index!, host.Lookup, host.ArenaIds).Match(list.Deck);
+            var found = new CollectionMatcher(host.Index!, host.Sets, host.ArenaIds).Match(list.Deck);
             var cards = found.Cards
                 .OrderBy(o => o.Printings.Min(p => p.Line))
                 .Select(o => new DeckCardDto(o.Card.Name, o.Quantity))
@@ -565,9 +564,9 @@ public static class DeckToolsEndpoints
             card.Name,
             card.ManaCostText,
             card.TypeLine,
-            CardImages.Url(card, null),
-            CardImages.Url(card, null, "normal"),
-            card.HasBackFace ? CardImages.Url(card, null, "normal", back: true) : null);
+            CardImages.Url(card),
+            CardImages.Url(card, "normal"),
+            card.HasBackFace ? CardImages.Url(card, "normal", back: true) : null);
     }
 
     private static SavedDeckDto ToSaved(SavedDeck d, DeckEngine? engine, Language lang)

@@ -28,7 +28,8 @@ public sealed class IndexHost : IHostedService
     public CardIndex? Index { get; private set; }
     public IndexDocument? Document { get; private set; }
     public IndexManifest? Manifest { get; private set; }
-    public FilePrintingLookup? Lookup { get; private set; }
+    /// <summary>Set codes of the index's printings, which tell real sets from token sets when matching.</summary>
+    public IReadOnlySet<string> Sets { get; private set; } = new HashSet<string>();
     /// <summary>MTG Arena card ids → cards; empty for indexes built before arena-ids.bin existed.</summary>
     public ArenaIdMap ArenaIds { get; private set; } = ArenaIdMap.Empty;
     public string? DataDir { get; private set; }
@@ -37,7 +38,7 @@ public sealed class IndexHost : IHostedService
     private string[] _searchKeys = [];
     private Card[] _searchCards = [];
 
-    public bool IsReady => Index is not null && Document is not null && Lookup is not null && Manifest is not null;
+    public bool IsReady => Index is not null && Document is not null && Manifest is not null;
 
     private Task<CardTexts>? _texts;
 
@@ -147,7 +148,7 @@ public sealed class IndexHost : IHostedService
                 Manifest = manifest;
                 Document = document;
                 Index = index;
-                Lookup = new FilePrintingLookup(candidate, manifest);
+                Sets = manifest.Sets.ToHashSet(StringComparer.Ordinal);
                 ArenaIds = arenaIds;
                 DataDir = candidate;
                 Error = null;

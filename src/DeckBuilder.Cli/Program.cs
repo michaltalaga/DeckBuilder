@@ -38,7 +38,7 @@ buildCommand.SetAction(async (parseResult, ct) =>
     var report = await new IndexBuilder(options, Console.Out).RunAsync(ct);
     Console.WriteLine();
     Console.WriteLine($"version: {report.Version}");
-    Console.WriteLine($"printings: {report.PrintingsSeen} seen, {report.Printings} kept; cards: {report.Cards}");
+    Console.WriteLine($"printings: {report.PrintingsSeen} seen; cards: {report.Cards}");
     foreach (var (reason, n) in report.Skipped.OrderByDescending(kv => kv.Value)) Console.WriteLine($"  skipped {reason}: {n}");
     Console.WriteLine($"tags: {report.RuleHits} rule hits, {report.TaggerHits} Tagger hits, {report.CardsWithTags} cards with tags");
     foreach (var (tag, n) in report.HitsPerTag.OrderBy(kv => kv.Key, StringComparer.Ordinal)) Console.WriteLine($"  {tag}: {n}");
@@ -167,10 +167,8 @@ suggestCommand.SetAction(async (parseResult, ct) =>
         Console.Error.WriteLine($"could not read the collection: {parsedCollection.Error}");
         return 2;
     }
-    var lookup = new FilePrintingLookup(dataDir, manifest);
-    lookup.Preload(parsedCollection.Rows.Where(r => r.SetCode is not null).Select(r => r.SetCode!));
     var arenaIds = await IndexFiles.LoadArenaIdsAsync(dataDir, manifest, ct);
-    var collection = new CollectionMatcher(index, lookup, arenaIds).Match(parsedCollection.Rows);
+    var collection = new CollectionMatcher(index, manifest.Sets.ToHashSet(), arenaIds).Match(parsedCollection.Rows);
     var r = collection.Report;
     Console.WriteLine($"provider: {parsedCollection.ProviderName}; rows: {r.TotalRows}; matched: {r.MatchedRows} rows / {r.MatchedCards} cards / {r.MatchedCopies} copies; fuzzy: {r.Fuzzy.Count}; unmatched: {r.Unmatched.Count}; excluded: {r.Excluded.Count}");
     foreach (var m in r.ByMethod.OrderBy(kv => kv.Key)) Console.WriteLine($"  {m.Key}: {m.Value}");
@@ -218,9 +216,7 @@ improveCommand.SetAction(async (parseResult, ct) =>
     var index = await IndexFiles.LoadAsync(dataDir, ct);
     var manifest = await IndexFiles.ReadManifestAsync(dataDir, ct);
     var parsed = ProviderDetector.Parse(await File.ReadAllTextAsync(parseResult.GetValue(improveCsvArgument)!, ct), parseResult.GetValue(providerOption));
-    var lookup = new FilePrintingLookup(dataDir, manifest);
-    lookup.Preload(parsed.Rows.Where(r => r.SetCode is not null).Select(r => r.SetCode!));
-    var collection = new CollectionMatcher(index, lookup, await IndexFiles.LoadArenaIdsAsync(dataDir, manifest, ct)).Match(parsed.Rows);
+    var collection = new CollectionMatcher(index, manifest.Sets.ToHashSet(), await IndexFiles.LoadArenaIdsAsync(dataDir, manifest, ct)).Match(parsed.Rows);
 
     var engine = new DeckEngine(index);
     var unit = engine.Units.FirstOrDefault(u => u.Id == parseResult.GetValue(deckOption));

@@ -171,11 +171,12 @@ public class CardEndpointTests : IClassFixture<IndexedApiFactory>
         var matched = resolved.Matched;
         Assert.Equal(4, matched.Count);
         var boltByName = matched.Single(m => m.Line == 2);
-        var boltByPrinting = matched.Single(m => m.Line == 3);
-        Assert.Equal(boltByName.CardId, boltByPrinting.CardId);
+        var boltWithPrinting = matched.Single(m => m.Line == 3);
+        Assert.Equal(boltByName.CardId, boltWithPrinting.CardId);
+        // A set and collector number do not pick a printing: the row is matched by its name, and keeps what it said.
         Assert.Equal((int)MatchMethod.ExactName, boltByName.Method);
-        Assert.Equal((int)MatchMethod.Printing, boltByPrinting.Method);
-        Assert.Equal("aaaaaaaa-0000-0000-0000-000000000001", boltByPrinting.PrintingId);
+        Assert.Equal((int)MatchMethod.ExactName, boltWithPrinting.Method);
+        Assert.Equal(("m10", "146"), (boltWithPrinting.Set, boltWithPrinting.Number));
         Assert.Equal("Lightning Bolt", index.Cards[boltByName.CardId].Name);
         Assert.Equal("aaaaaaaa-0000-0000-0000-000000000002", index.Cards[boltByName.CardId].CanonicalPrintingId);
         Assert.Equal("Fire // Ice", index.Cards[matched.Single(m => m.Line == 4).CardId].Name);

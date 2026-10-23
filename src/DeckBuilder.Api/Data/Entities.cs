@@ -45,7 +45,7 @@ public class CollectionCard
     public Collection Collection { get; set; } = null!;
     public string Name { get; set; } = "";
     public int Quantity { get; set; }
-    /// <summary>Scryfall id of the printing to show: the matched one when the import had it, else the canonical printing.</summary>
+    /// <summary>Scryfall id of the printing to show: the card's canonical printing when it was stored.</summary>
     public string? PrintingId { get; set; }
 }
 

@@ -104,20 +104,6 @@ public static class IndexWriter
         return doc;
     }
 
-    public static Dictionary<string, Dictionary<string, PrintingEntry>> BuildShards(IReadOnlyList<ProcessedCard> cards, IReadOnlyList<PrintingRecord> printings)
-    {
-        var indexByOracle = new Dictionary<string, int>(cards.Count, StringComparer.Ordinal);
-        for (var i = 0; i < cards.Count; i++) indexByOracle[cards[i].OracleId] = i;
-        var shards = new Dictionary<string, Dictionary<string, PrintingEntry>>(StringComparer.Ordinal);
-        foreach (var p in printings)
-        {
-            if (!indexByOracle.TryGetValue(p.OracleId, out var cardIndex)) continue;
-            if (!shards.TryGetValue(p.Set, out var shard)) shards[p.Set] = shard = new Dictionary<string, PrintingEntry>(StringComparer.Ordinal);
-            if (!shard.ContainsKey(p.CollectorNumber)) shard[p.CollectorNumber] = new PrintingEntry { C = cardIndex, P = p.PrintingId };
-        }
-        return shards;
-    }
-
     public static byte[] PrintingIdBlob(IReadOnlyList<ProcessedCard> cards)
     {
         var blob = new byte[cards.Count * 16];
@@ -179,15 +165,15 @@ public static class IndexWriter
 
     public sealed record WrittenIndex(string Version, string VersionDir, IndexManifest Manifest);
 
-    /// <summary>Writes cards.bin.gz, meta.json, printing-ids.bin, arena-ids.bin, texts.json.gz and shards under a content-hashed version folder, then manifest.json.</summary>
-    public static async Task<WrittenIndex> WriteAsync(string outDir, IReadOnlyList<ProcessedCard> cards, IReadOnlyList<PrintingRecord> printings, ArenaIdMap arenaIds, IndexMeta meta, bool keepOld, CancellationToken ct)
+    /// <summary>Writes cards.bin.gz, meta.json, printing-ids.bin, arena-ids.bin and texts.json.gz under a content-hashed version folder, then manifest.json with the set codes.</summary>
+    public static async Task<WrittenIndex> WriteAsync(string outDir, IReadOnlyList<ProcessedCard> cards, IReadOnlyCollection<string> sets, ArenaIdMap arenaIds, IndexMeta meta, bool keepOld, CancellationToken ct)
     {
         // Ratings carry a fit for the plans only; themes are judged by rating and membership.
         var doc = ToDocument(cards, meta.Archetypes.Where(a => a.Theme is null).Select(a => a.Id).ToArray());
-        var shards = BuildShards(cards, printings);
         var blob = PrintingIdBlob(cards);
         var arenaBlob = arenaIds.ToBytes();
         var textsJson = Texts(cards).ToJson();
+        var setCodes = sets.Order(StringComparer.Ordinal).ToArray();
 
         // The version hashes the content only: no version, and no build time.
         var builtAt = meta.BuiltAt;
@@ -195,12 +181,8 @@ public static class IndexWriter
         meta.Version = "";
         meta.BuiltAt = "";
         meta.CardCount = cards.Count;
-        meta.PrintingCount = printings.Count;
         var cardsBytes = IndexBinary.Write(doc);
         var metaBytes = JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta);
-        var shardBytes = shards.OrderBy(s => s.Key, StringComparer.Ordinal)
-            .Select(s => (s.Key, Bytes: JsonSerializer.SerializeToUtf8Bytes(s.Value, IndexJsonContext.Default.DictionaryStringPrintingEntry)))
-            .ToList();
 
         using var sha = SHA256.Create();
         Append(sha, cardsBytes);
@@ -208,7 +190,7 @@ public static class IndexWriter
         Append(sha, blob);
         Append(sha, arenaBlob);
         Append(sha, textsJson);
-        foreach (var (_, bytes) in shardBytes) Append(sha, bytes);
+        Append(sha, JsonSerializer.SerializeToUtf8Bytes(setCodes, IndexJsonContext.Default.StringArray));
         sha.TransformFinalBlock([], 0, 0);
         var version = Convert.ToHexString(sha.Hash!)[..12].ToLowerInvariant();
 
@@ -220,15 +202,12 @@ public static class IndexWriter
         metaBytes = JsonSerializer.SerializeToUtf8Bytes(meta, IndexJsonContext.Default.IndexMeta);
 
         var versionDir = Path.Combine(outDir, version);
-        var printingsDir = Path.Combine(versionDir, "printings");
-        Directory.CreateDirectory(printingsDir);
+        Directory.CreateDirectory(versionDir);
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "cards.bin.gz"), cardsBytes, ct);
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "meta.json"), metaBytes, ct);
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "printing-ids.bin"), blob, ct);
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "arena-ids.bin"), arenaBlob, ct);
         await File.WriteAllBytesAsync(Path.Combine(versionDir, "texts.json.gz"), textsBytes, ct);
-        foreach (var (set, bytes) in shardBytes)
-            await File.WriteAllBytesAsync(Path.Combine(printingsDir, set + ".json"), bytes, ct);
 
         var manifest = new IndexManifest
         {
@@ -241,7 +220,7 @@ public static class IndexWriter
             PrintingIds = Describe(version + "/printing-ids.bin", blob),
             ArenaIds = Describe(version + "/arena-ids.bin", arenaBlob),
             Texts = Describe(version + "/texts.json.gz", textsBytes),
-            Sets = shardBytes.Select(s => s.Key).ToArray(),
+            Sets = setCodes,
         };
         Directory.CreateDirectory(outDir);
         await File.WriteAllBytesAsync(Path.Combine(outDir, "manifest.json"), JsonSerializer.SerializeToUtf8Bytes(manifest, IndexJsonContext.Default.IndexManifest), ct);

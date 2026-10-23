@@ -1,17 +1,11 @@
-using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Api.Engine;
 
-/// <summary>Scryfall CDN image URLs for a card: the owned printing when it was matched exactly, else the canonical printing.</summary>
+/// <summary>Scryfall CDN image URLs of a printing; a card shows its canonical printing.</summary>
 public static class CardImages
 {
-    public static string? Url(Card card, OwnedCard? owned, string size = "small", bool back = false)
-    {
-        var id = owned?.PreferredPrintingId;
-        if (string.IsNullOrEmpty(id) || !Guid.TryParse(id, out _)) id = card.CanonicalPrintingId;
-        return UrlFor(id, size, back);
-    }
+    public static string? Url(Card card, string size = "small", bool back = false) => UrlFor(card.CanonicalPrintingId, size, back);
 
     public static string? UrlFor(string? printingId, string size = "small", bool back = false)
     {

@@ -29,7 +29,6 @@ public sealed class BuildReport
 {
     public string Version { get; set; } = "";
     public int PrintingsSeen { get; set; }
-    public int Printings { get; set; }
     public int Cards { get; set; }
     public Dictionary<string, int> Skipped { get; set; } = new();
     public int RuleHits { get; set; }
@@ -99,7 +98,6 @@ public sealed class IndexBuilder
         }
         var cardsList = processor.Finish();
         report.PrintingsSeen = processor.PrintingsSeen;
-        report.Printings = processor.Printings.Count;
         report.Cards = cardsList.Count;
         report.Skipped = processor.Skipped;
         _log.WriteLine($"cards: {cardsList.Count} playable oracle cards from {processor.PrintingsSeen} printings");
@@ -182,7 +180,7 @@ public sealed class IndexBuilder
         report.ArenaIds = arenaIds.Count;
         report.ArenaIdsFromRebalanced = viaRebalanced;
         _log.WriteLine($"arena: {arenaIds.Count} Arena card ids mapped, {viaRebalanced} of them rebalanced \"A-\" cards mapped to their paper card");
-        var written = await IndexWriter.WriteAsync(_options.OutDir, cardsList, processor.Printings, arenaIds, meta, _options.KeepOld, ct);
+        var written = await IndexWriter.WriteAsync(_options.OutDir, cardsList, processor.Sets, arenaIds, meta, _options.KeepOld, ct);
         report.Version = written.Version;
         report.Elapsed = watch.Elapsed;
         _log.WriteLine($"index {written.Version} written to {written.VersionDir} in {watch.Elapsed.TotalSeconds:F1}s");

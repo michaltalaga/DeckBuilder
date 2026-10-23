@@ -176,19 +176,12 @@ public class IndexBuildTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task WritesShardsAndManifestAndIsDeterministic()
+    public async Task WritesTheManifestAndIsDeterministic()
     {
-        Assert.Contains("m10", _manifest.Sets);
-        Assert.Contains("2x2", _manifest.Sets);
-        Assert.DoesNotContain("tm20", _manifest.Sets);
-        var lookup = new FilePrintingLookup(_outDir, _manifest);
-        Assert.True(lookup.TryResolve("m10", "146", out var cardId, out var printingId));
-        Assert.Equal("Lightning Bolt", _index.Cards[cardId].Name);
-        Assert.Equal("aaaaaaaa-0000-0000-0000-000000000001", printingId);
-        Assert.False(lookup.TryResolveId("aaaaaaaa-0000-0000-0000-000000000003", out _), "ids resolve only through loaded shards");
-        lookup.Preload(["pm10"]);
-        Assert.True(lookup.TryResolveId("aaaaaaaa-0000-0000-0000-000000000003", out var promoId));
-        Assert.Equal(cardId, promoId);
+        // Every set a playable card was printed in (m10 and pm10 hold non-canonical printings); not tm20 (tokens) or a2x2 (art series).
+        Assert.Equal(["2x2", "apc", "avr", "eld", "grn", "isd", "lrw", "m10", "m11", "m12", "m19", "m21", "pm10"], _manifest.Sets);
+        Assert.Equal(["arena-ids.bin", "cards.bin.gz", "meta.json", "printing-ids.bin", "texts.json.gz"],
+            new DirectoryInfo(Path.Combine(_outDir, _manifest.Version)).EnumerateFileSystemInfos().Select(f => f.Name).Order(StringComparer.Ordinal));
 
         var second = Path.Combine(Path.GetTempPath(), "deckbuilder-index-" + Guid.NewGuid().ToString("N"));
         try

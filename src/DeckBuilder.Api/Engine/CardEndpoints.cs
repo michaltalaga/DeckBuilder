@@ -38,8 +38,7 @@ public static class CardEndpoints
 
             var index = host.Index!;
             var rows = request.Rows.Select(r => new CollectionRow(r.Line, r.Name ?? "", r.Quantity, CollectionRow.Clean(r.Set)?.ToLowerInvariant(), CollectionRow.Clean(r.Number), CollectionRow.Clean(r.ScryfallId), (Finish)r.Finish, null, r.ArenaId is > 0 ? r.ArenaId : null)).ToList();
-            host.Lookup!.Preload(rows.Where(r => r.SetCode is not null).Select(r => r.SetCode!));
-            var collection = new CollectionMatcher(index, host.Lookup, host.ArenaIds).Match(rows);
+            var collection = new CollectionMatcher(index, host.Sets, host.ArenaIds).Match(rows);
 
             var ids = new List<int>();
             var local = new Dictionary<int, int>();

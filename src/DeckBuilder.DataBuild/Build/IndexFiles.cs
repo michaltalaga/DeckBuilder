@@ -1,6 +1,5 @@
 using System.Text.Json;
 using DeckBuilder.Core.Index;
-using DeckBuilder.Core.Matching;
 
 namespace DeckBuilder.DataBuild.Build;
 
@@ -52,62 +51,5 @@ public static class IndexFiles
         if (!File.Exists(path)) return CardTexts.Empty;
         await using var stream = File.OpenRead(path);
         return CardTexts.ReadGzip(stream);
-    }
-}
-
-/// <summary>Printing lookup over the shard files of a data folder, loaded lazily per set.</summary>
-public sealed class FilePrintingLookup : IPrintingLookup
-{
-    private readonly string _versionDir;
-    private readonly HashSet<string> _sets;
-    private readonly Dictionary<string, Dictionary<string, PrintingEntry>?> _loaded = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _byId = new(StringComparer.OrdinalIgnoreCase);
-
-    public FilePrintingLookup(string dataDir, IndexManifest manifest)
-    {
-        _versionDir = Path.Combine(dataDir, manifest.Version);
-        _sets = new HashSet<string>(manifest.Sets, StringComparer.Ordinal);
-    }
-
-    public bool HasSet(string setCode) => _sets.Contains(setCode.ToLowerInvariant());
-
-    public bool TryResolve(string setCode, string collectorNumber, out int cardId, out string printingId)
-    {
-        cardId = -1;
-        printingId = "";
-        var shard = Load(setCode.ToLowerInvariant());
-        if (shard is null || !shard.TryGetValue(collectorNumber, out var entry)) return false;
-        cardId = entry.C;
-        printingId = entry.P;
-        return true;
-    }
-
-    public bool TryResolveId(string scryfallId, out int cardId)
-    {
-        lock (_loaded) return _byId.TryGetValue(scryfallId, out cardId);
-    }
-
-    /// <summary>Preloads the shards of the given sets so Scryfall ids can be resolved.</summary>
-    public void Preload(IEnumerable<string> setCodes)
-    {
-        foreach (var set in setCodes.Distinct(StringComparer.OrdinalIgnoreCase)) Load(set.ToLowerInvariant());
-    }
-
-    private Dictionary<string, PrintingEntry>? Load(string set)
-    {
-        lock (_loaded)
-        {
-            if (_loaded.TryGetValue(set, out var cached)) return cached;
-            Dictionary<string, PrintingEntry>? shard = null;
-            var path = Path.Combine(_versionDir, "printings", set + ".json");
-            if (_sets.Contains(set) && File.Exists(path))
-            {
-                shard = JsonSerializer.Deserialize(File.ReadAllBytes(path), IndexJsonContext.Default.DictionaryStringPrintingEntry);
-                if (shard is not null)
-                    foreach (var entry in shard.Values) _byId.TryAdd(entry.P, entry.C);
-            }
-            _loaded[set] = shard;
-            return shard;
-        }
     }
 }

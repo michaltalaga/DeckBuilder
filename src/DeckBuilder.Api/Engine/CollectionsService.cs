@@ -105,7 +105,7 @@ public sealed class CollectionsService
         foreach (var owned in matched.Cards)
         {
             var name = owned.Card.Name;
-            var printing = owned.PreferredPrintingId ?? NullIfEmpty(owned.Card.CanonicalPrintingId);
+            var printing = NullIfEmpty(owned.Card.CanonicalPrintingId);
             seen.Add(name);
             if (byName.TryGetValue(name, out var existing))
             {
@@ -284,10 +284,7 @@ public sealed class CollectionsService
     }
 
     private Matched Match(ParsedCollection parsed)
-    {
-        _host.Lookup!.Preload(parsed.Rows.Where(r => r.SetCode is not null).Select(r => r.SetCode!));
-        return new Core.Matching.CollectionMatcher(_host.Index!, _host.Lookup, _host.ArenaIds).Match(parsed.Rows);
-    }
+        => new Core.Matching.CollectionMatcher(_host.Index!, _host.Sets, _host.ArenaIds).Match(parsed.Rows);
 
     private CollectionDetail ToDetail(Collection collection)
     {

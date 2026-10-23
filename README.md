@@ -40,9 +40,10 @@ The deck building itself stays deterministic.
   anything.
 - **The card index is built offline** by `deckbuilder data build` from Scryfall bulk data: one
   canonical printing per playable card, tags from the rules in `config/tags.yaml` merged with
-  Scryfall Tagger community tags, per-set printing shards for exact-printing matches, the
-  MTG Arena card ids and rarity, the rules text (`texts.json.gz`, read by the API only when Claude needs it)
-  and the card ratings from `config/card-ratings.jsonl`.
+  Scryfall Tagger community tags, the MTG Arena card ids and rarity, the rules text (`texts.json.gz`, read by the API only when Claude needs it)
+  and the card ratings from `config/card-ratings.jsonl`. Export rows are matched by MTG Arena card id or by
+  name: a set code, collector number or Scryfall id does not pick a printing, so images and exports show the
+  canonical one. The set codes only tell token sets apart.
 - **Card ratings** (`deckbuilder data rate`, Claude through the Claude Code CLI) are still stored in the index
   but no longer used by the engine.
 - **Synergy**: in every theme, each member pairs with each payoff (a Cat with every card that rewards Cats).

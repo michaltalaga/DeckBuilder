@@ -10,7 +10,6 @@ namespace DeckBuilder.Core.Index;
 [JsonSerializable(typeof(IndexDocument))]
 [JsonSerializable(typeof(IndexMeta))]
 [JsonSerializable(typeof(IndexManifest))]
-[JsonSerializable(typeof(Dictionary<string, PrintingEntry>))]
 [JsonSerializable(typeof(string[]))]
 public partial class IndexJsonContext : JsonSerializerContext
 {

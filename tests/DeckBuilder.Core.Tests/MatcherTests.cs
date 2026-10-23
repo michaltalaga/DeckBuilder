@@ -77,26 +77,39 @@ public class MatcherTests
     }
 
     [Fact]
-    public void UsesThePrintingLookupFirst()
+    public void MatchesRowsNamingAPrintingByName()
     {
         var index = BuildIndex();
-        var bolt = index.FindByName("lightning bolt")[0];
-        var lookup = new FakeLookup(("m10", "146", bolt.Id, "printing-guid"));
-        var rows = new List<CollectionRow> { new(2, "Lightning Bolt (wrong name ignored)", 1, "m10", "0146", null, Finish.Foil, null) };
-        var collection = new CollectionMatcher(index, lookup).Match(rows);
-        var owned = Assert.Single(collection.Cards);
-        Assert.Equal(MatchMethod.Printing, owned.Printings[0].Method);
-        Assert.Equal("printing-guid", owned.PreferredPrintingId);
+        var rows = new List<CollectionRow>
+        {
+            new(2, "Lightning Bolt", 1, "m10", "146", null, Finish.Foil, null),
+            new(3, "Counterspell", 2, null, null, "b0c2e8f0-8e0e-4b2f-9d2c-000000000001", Finish.Unknown, null),
+            // A set and number of another card do not override the name.
+            new(4, "Counterspell", 1, "m10", "146", null, Finish.Unknown, null),
+        };
+        var collection = new CollectionMatcher(index, new HashSet<string> { "m10" }).Match(rows);
+        Assert.Equal(3, collection.Report.ByMethod[MatchMethod.ExactName]);
+        Assert.Equal(2, collection.Cards.Count);
+        Assert.Equal(3, collection.Cards.Single(c => c.Card.Name == "Counterspell").Quantity);
+        var bolt = Assert.Single(collection.Cards.Single(c => c.Card.Name == "Lightning Bolt").Printings);
+        Assert.Equal(("m10", "146", Finish.Foil), (bolt.SetCode, bolt.CollectorNumber, bolt.Finish));
     }
 
     [Fact]
     public void TreatsUnknownTokenSetsAsTokens()
     {
         var index = BuildIndex();
-        var rows = new List<CollectionRow> { new(2, "Counterspell", 1, "tm10", "5", null, Finish.Unknown, null) };
-        var collection = new CollectionMatcher(index, new FakeLookup()).Match(rows);
-        Assert.Empty(collection.Cards);
-        Assert.Equal("token", collection.Report.Excluded[0].Reason);
+        var rows = new List<CollectionRow>
+        {
+            new(2, "Counterspell", 1, "tm10", "5", null, Finish.Unknown, null),
+            // A set of the index is never a token set, whatever its code.
+            new(3, "Counterspell", 1, "tsr1", "5", null, Finish.Unknown, null),
+        };
+        var collection = new CollectionMatcher(index, new HashSet<string> { "m10", "tsr1" }).Match(rows);
+        var owned = Assert.Single(collection.Cards);
+        Assert.Equal(3, owned.Printings[0].Line);
+        var excluded = Assert.Single(collection.Report.Excluded);
+        Assert.Equal((2, "token"), (excluded.Line, excluded.Reason));
     }
 
     [Fact]
@@ -138,43 +151,5 @@ public class MatcherTests
         Assert.Equal(MatchMethod.ExactName, owned.Printings[0].Method);
         Assert.Empty(collection.Report.Fuzzy);
         Assert.Equal([("Lightning Bolts", (string?)null), ("Arena #88890", null)], collection.Report.Unmatched.Select(u => (u.Name, u.Suggestion)));
-    }
-
-    private sealed class FakeLookup : IPrintingLookup
-    {
-        private readonly Dictionary<(string, string), (int, string)> _entries = new();
-
-        public FakeLookup(params (string Set, string Number, int CardId, string PrintingId)[] entries)
-        {
-            foreach (var e in entries) _entries[(e.Set, e.Number)] = (e.CardId, e.PrintingId);
-        }
-
-        public bool HasSet(string setCode) => _entries.Keys.Any(k => k.Item1 == setCode);
-
-        public bool TryResolve(string setCode, string collectorNumber, out int cardId, out string printingId)
-        {
-            if (_entries.TryGetValue((setCode, collectorNumber), out var e))
-            {
-                (cardId, printingId) = e;
-                return true;
-            }
-            cardId = -1;
-            printingId = "";
-            return false;
-        }
-
-        public bool TryResolveId(string scryfallId, out int cardId)
-        {
-            foreach (var (id, pid) in _entries.Values)
-            {
-                if (pid == scryfallId)
-                {
-                    cardId = id;
-                    return true;
-                }
-            }
-            cardId = -1;
-            return false;
-        }
     }
 }

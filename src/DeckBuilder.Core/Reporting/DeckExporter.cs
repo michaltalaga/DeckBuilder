@@ -44,13 +44,12 @@ public static class DeckExporter
         var card = entry.Card;
         // No set for Arena: the canonical printing is often one Arena does not have; without a set Arena picks the printing.
         if (format == ExportFormat.Arena) return $"{entry.Copies} {ArenaName(card)}";
-        var preferred = entry.Owned?.PreferredPrinting;
-        var set = preferred?.SetCode ?? card.Set;
-        var number = preferred?.CollectorNumber ?? card.CollectorNumber;
+        // The canonical printing: the set and number of an imported row are not checked against the index.
+        var set = card.Set;
         return format switch
         {
             ExportFormat.Archidekt => set.Length == 0 ? $"{entry.Copies}x {card.Name}" : $"{entry.Copies}x {card.Name} ({set.ToLowerInvariant()})",
-            _ => set.Length == 0 ? $"{entry.Copies} {card.Name}" : $"{entry.Copies} {card.Name} ({set.ToUpperInvariant()}) {number}".TrimEnd(),
+            _ => set.Length == 0 ? $"{entry.Copies} {card.Name}" : $"{entry.Copies} {card.Name} ({set.ToUpperInvariant()}) {card.CollectorNumber}".TrimEnd(),
         };
     }
 }

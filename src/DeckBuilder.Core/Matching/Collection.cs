@@ -4,10 +4,9 @@ using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Core.Matching;
 
+/// <summary>How a row was matched; the API sends the number. 0 and 1 (exact printing, Scryfall id) are no longer used.</summary>
 public enum MatchMethod
 {
-    Printing = 0,
-    ScryfallId = 1,
     ExactName = 2,
     FaceName = 3,
     Fuzzy = 4,
@@ -15,7 +14,7 @@ public enum MatchMethod
     ArenaId = 5,
 }
 
-/// <summary>One matched row of the export, kept for export lines and thumbnails.</summary>
+/// <summary>One matched row of the export, with the printing it named as given (matching does not check it).</summary>
 public sealed record OwnedPrinting(int Line, string? ScryfallId, string? SetCode, string? CollectorNumber, Finish Finish, int Quantity, MatchMethod Method);
 
 public sealed class OwnedCard
@@ -34,13 +33,6 @@ public sealed class OwnedCard
         Printings.Add(printing);
         Quantity += printing.Quantity;
     }
-
-    /// <summary>The most-owned printing that was resolved exactly; null when only names were matched.</summary>
-    public OwnedPrinting? PreferredPrinting
-        => Printings.Where(p => p.Method is MatchMethod.Printing or MatchMethod.ScryfallId && p.SetCode is not null && p.CollectorNumber is not null)
-            .OrderByDescending(p => p.Quantity).ThenBy(p => p.Line).FirstOrDefault();
-
-    public string? PreferredPrintingId => PreferredPrinting?.ScryfallId;
 }
 
 public sealed record UnmatchedRow(int Line, string Name, int Quantity, string? Suggestion, int Distance);

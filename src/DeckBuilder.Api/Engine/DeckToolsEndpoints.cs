@@ -16,9 +16,9 @@ using Microsoft.EntityFrameworkCore;
 namespace DeckBuilder.Api.Engine;
 
 /// <summary>
-/// Decks built and changed by Claude from the player's own cards (Build, Suggest and Improve, What can I build?), as jobs the page
-/// polls with their answers kept under the hash of what they were asked from; the guide to playing a deck; the numbers of any deck
-/// list; and the decks a signed-in user keeps.
+/// Decks built and changed by Claude from the player's own cards (Build, Suggest and Improve, What can I build?) and conversations
+/// about them (Ask), as jobs the page polls with their answers kept under the hash of what they were asked from; the guide to playing
+/// a deck; the numbers of any deck list; and the decks a signed-in user keeps, with their conversations.
 /// </summary>
 public static class DeckToolsEndpoints
 {
@@ -29,6 +29,14 @@ public static class DeckToolsEndpoints
     public const int MaxChanges = 60;
     /// <summary>Characters of a request in the player's own words.</summary>
     public const int MaxRequestChars = 400;
+    /// <summary>Characters of a message to Claude about a deck (Ask).</summary>
+    public const int MaxMessageChars = 1000;
+    /// <summary>Messages of a conversation kept with a deck, the newest; older ones are dropped.</summary>
+    public const int MaxChatMessages = 200;
+    /// <summary>Characters of one message's text kept.</summary>
+    public const int MaxChatText = 6000;
+    /// <summary>Size of a conversation kept with a deck, as JSON; past it, the oldest messages are dropped.</summary>
+    public const int MaxChatJson = 1_000_000;
 
     public static IEndpointRouteBuilder MapDeckToolsEndpoints(this IEndpointRouteBuilder app)
     {
@@ -90,6 +98,38 @@ public static class DeckToolsEndpoints
             });
             var result = json is null ? null : JsonSerializer.Deserialize(json, ContractsJsonContext.Default.ChangesDto);
             return Results.Json(new ChangesResponse(status, result, jobId), ContractsJsonContext.Default.ChangesResponse);
+        }).AddEndpointFilter<RequireXhrHeaderFilter>();
+
+        // Ask: Claude's reply to the player's message about a deck, with the conversation so far. Nothing changes: the changes the reply
+        // proposes are checked as Suggest's are, and the player makes each one.
+        app.MapPost("/api/decks/chat", async (DeckChatRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, ILanguageModel model, AiJobs jobs,
+            ExternalProviders providers, CancellationToken ct) =>
+        {
+            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
+            var message = (request.Message ?? "").Trim();
+            if (message.Length is 0 or > MaxMessageChars) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"message: 1-{MaxMessageChars} characters.");
+            var (list, listError) = ParseList(host, request.Cards);
+            if (list is null) return listError!;
+            // Without a source the reply only has the deck's own cards: questions need no collection.
+            var (collection, error) = await CollectionAsync(host, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
+            if (collection is null) return error!;
+
+            var lang = DeckMapper.ParseLang(request.Lang);
+            var format = AnalyzeEndpoints.ParseFormat(request.Format);
+            var plan = DeckMapper.FromPlan(request.Plan);
+            var pinned = (request.Pinned ?? []).Select(host.FindCard).OfType<Card>().Select(c => c.Name).Where(n => list.Any(x => x.Card.Name == n)).Distinct().Order(StringComparer.Ordinal).ToList();
+            var deck = new DeckSoFar { Cards = list, Pinned = pinned, Plan = plan, Colors = ParseColors(request.Colors) ?? Color.None, MaxCopies = MaxChanges };
+            var conversation = Conversation(request.Conversation);
+            var key = AiJobs.Key(DesignPrompts.ChatVersion, "chat", model.Name, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), Colors.ToCode(deck.Colors),
+                ListKey(list), string.Join(',', pinned), PlanKey(plan), CollectionKey(collection), ConversationKey(conversation), message);
+            var (status, json, jobId) = await AnswerAsync(key, "chat", refresh: false, user, model, jobs, providers, ct, async token =>
+            {
+                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), model);
+                var reply = await designer.ChatAsync(new DeckRequest { Format = format, Language = lang }, deck, collection, conversation, message, token);
+                return JsonSerializer.Serialize(DeckMapper.ToChatReply(reply, DeckLists.Owned(collection)), ContractsJsonContext.Default.ChatReplyDto);
+            });
+            var result = json is null ? null : JsonSerializer.Deserialize(json, ContractsJsonContext.Default.ChatReplyDto);
+            return Results.Json(new ChatResponse(status, result, jobId), ContractsJsonContext.Default.ChatResponse);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
         // What can I build? Deck ideas from the whole collection of the source; picking one builds it.
@@ -159,7 +199,8 @@ public static class DeckToolsEndpoints
                 json is not null && job.Kind == "build" ? JsonSerializer.Deserialize(json, ContractsJsonContext.Default.DesignDto) : null,
                 json is not null && job.Kind == "suggest" ? JsonSerializer.Deserialize(json, ContractsJsonContext.Default.ChangesDto) : null,
                 json is not null && job.Kind == "ideas" ? JsonSerializer.Deserialize(json, ContractsJsonContext.Default.IdeasDto) : null,
-                job.Error);
+                job.Error,
+                json is not null && job.Kind == "chat" ? JsonSerializer.Deserialize(json, ContractsJsonContext.Default.ChatReplyDto) : null);
             return Results.Json(dto, ContractsJsonContext.Default.AiJobDto);
         });
 
@@ -251,6 +292,47 @@ public static class DeckToolsEndpoints
             var userId = CollectionEndpoints.UserId(user);
             if (userId == Guid.Empty) return Results.Unauthorized();
             await db.CustomDecks.Where(d => d.Id == id && d.UserId == userId).ExecuteDeleteAsync(ct);
+            return Results.NoContent();
+        }).AddEndpointFilter<RequireXhrHeaderFilter>();
+
+        // The conversation about a deck (Ask), kept with the deck and deleted with it; empty until the player asks something.
+        app.MapGet("/api/custom-decks/{id:guid}/chat", async (Guid id, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
+        {
+            var userId = CollectionEndpoints.UserId(user);
+            if (userId == Guid.Empty) return Results.Unauthorized();
+            if (!await db.CustomDecks.AnyAsync(d => d.Id == id && d.UserId == userId, ct)) return Results.NotFound();
+            var chat = await db.DeckChats.AsNoTracking().FirstOrDefaultAsync(c => c.DeckId == id, ct);
+            var messages = chat is null ? [] : JsonSerializer.Deserialize(chat.MessagesJson, ContractsJsonContext.Default.IReadOnlyListChatMessageDto) ?? [];
+            return Results.Json(new DeckChatDto(messages), ContractsJsonContext.Default.DeckChatDto);
+        });
+
+        app.MapPut("/api/custom-decks/{id:guid}/chat", async (Guid id, DeckChatDto request, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
+        {
+            var userId = CollectionEndpoints.UserId(user);
+            if (userId == Guid.Empty) return Results.Unauthorized();
+            if (!await db.CustomDecks.AnyAsync(d => d.Id == id && d.UserId == userId, ct)) return Results.NotFound();
+            var messages = KeepChat(request.Messages);
+            var chat = await db.DeckChats.FirstOrDefaultAsync(c => c.DeckId == id, ct);
+            if (messages.Count == 0)
+            {
+                if (chat is not null) db.DeckChats.Remove(chat);
+            }
+            else
+            {
+                if (chat is null) db.DeckChats.Add(chat = new DeckChat { DeckId = id });
+                chat.MessagesJson = JsonSerializer.Serialize<IReadOnlyList<ChatMessageDto>>(messages, ContractsJsonContext.Default.IReadOnlyListChatMessageDto);
+                chat.UpdatedAt = DateTime.UtcNow;
+            }
+            await db.SaveChangesAsync(ct);
+            return Results.Json(new DeckChatDto(messages), ContractsJsonContext.Default.DeckChatDto);
+        }).AddEndpointFilter<RequireXhrHeaderFilter>();
+
+        app.MapDelete("/api/custom-decks/{id:guid}/chat", async (Guid id, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
+        {
+            var userId = CollectionEndpoints.UserId(user);
+            if (userId == Guid.Empty) return Results.Unauthorized();
+            if (!await db.CustomDecks.AnyAsync(d => d.Id == id && d.UserId == userId, ct)) return Results.NotFound();
+            await db.DeckChats.Where(c => c.DeckId == id).ExecuteDeleteAsync(ct);
             return Results.NoContent();
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
@@ -360,6 +442,52 @@ public static class DeckToolsEndpoints
         JsonSerializer.Deserialize(d.PinnedJson, ContractsJsonContext.Default.IReadOnlyListString) ?? [],
         d.UpdatedAt,
         string.IsNullOrEmpty(d.PlanJson) ? null : JsonSerializer.Deserialize(d.PlanJson, ContractsJsonContext.Default.DeckPlanDto));
+
+    /// <summary>
+    /// A conversation as Claude reads it: the player's and Claude's messages, oldest first, with the changes Claude proposed and whether
+    /// the player made each (the prompt shows the newest that fit).
+    /// </summary>
+    private static List<ChatTurn> Conversation(IReadOnlyList<ChatMessageDto>? messages)
+        => (messages ?? []).Where(m => m is { Role: ChatRoles.Player or ChatRoles.Claude })
+            .TakeLast(MaxChatMessages)
+            .Select(m => new ChatTurn(
+                m.Role == ChatRoles.Player,
+                Cut(m.Text, MaxChatText),
+                (m.Changes ?? []).Take(MaxChanges)
+                    .Select((c, i) => new ProposedChange(c.Card?.Name ?? "", c.Copies, (c.Out ?? []).Select(o => (o.Name ?? "", o.Copies)).ToList(), m.Applied?.Contains(i) == true))
+                    .Where(p => p.Card.Length > 0)
+                    .ToList()))
+            .ToList();
+
+    private static string ConversationKey(IEnumerable<ChatTurn> turns)
+        => string.Join('\u001e', turns.Select(t => (t.Player ? "player:" : "claude:") + t.Text + "\u001d" + string.Join(';', t.Proposed.Select(p =>
+            $"{p.Copies}x{p.Card}<{string.Join(',', p.Out.Select(o => $"{o.Copies}x{o.Card}"))}{(p.Made ? "+" : "")}"))));
+
+    /// <summary>The messages of a conversation to keep: the player's and Claude's, the newest that fit, texts cut to sane sizes.</summary>
+    private static List<ChatMessageDto> KeepChat(IReadOnlyList<ChatMessageDto>? messages)
+    {
+        var kept = (messages ?? []).Where(m => m is { Role: ChatRoles.Player or ChatRoles.Claude })
+            .TakeLast(MaxChatMessages)
+            .Select(m =>
+            {
+                var changes = m.Changes?.Where(c => c?.Card is not null).Take(MaxChanges).ToList();
+                return m with
+                {
+                    Text = Cut(m.Text, MaxChatText),
+                    Changes = changes,
+                    Dropped = m.Dropped?.Where(d => d is not null).Take(MaxChanges).Select(d => Cut(d, MaxRequestChars)).ToList(),
+                    Deck = m.Deck?.Where(c => c?.Name is not null).Take(MaxListEntries).ToList(),
+                    Applied = m.Applied?.Where(i => i >= 0 && i < (changes?.Count ?? 0)).Distinct().ToList(),
+                    Job = m.Job is { Length: <= 64 } job ? job : null,
+                };
+            })
+            .ToList();
+        while (kept.Count > 0 && JsonSerializer.SerializeToUtf8Bytes<IReadOnlyList<ChatMessageDto>>(kept, ContractsJsonContext.Default.IReadOnlyListChatMessageDto).Length > MaxChatJson)
+            kept.RemoveAt(0);
+        return kept;
+    }
+
+    private static string Cut(string? text, int max) => (text ?? "").Trim() is var t && t.Length > max ? t[..max] : t;
 
     private static IResult? BadBudget(WildcardsDto? b)
         => b is not null && new[] { b.Common, b.Uncommon, b.Rare, b.Mythic }.Any(n => n is < 0 or > MaxBudgetPerRarity)

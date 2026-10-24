@@ -13,7 +13,9 @@ and sends the deck back to Claude once when the checks find problems. Basic land
 
 The same mechanism suggests the next cards for a deck you started yourself, and improves a finished deck
 with swaps, crafting with the MTG Arena wildcards you are willing to spend. **How to play** writes a guide
-to any deck: game plan, key cards, synergies, mulligans, turn by turn, rules tips, weaknesses.
+to any deck: game plan, key cards, synergies, mulligans, turn by turn, rules tips, weaknesses. **Ask** is a
+conversation about a deck: ask Claude anything about it in your own words; asking changes nothing, and when
+the conversation comes to a change, Claude proposes it, checked like Suggest's, and you make it with a button.
 
 ## Architecture
 
@@ -80,10 +82,19 @@ left. **Improve** is Suggest on a finished deck: swaps only, from owned cards an
 craft, each with its own button.
 **What can I build?** gives six to ten ideas from the whole collection (name, colors, pace, pitch, key
 cards); picking one runs Build with its request and colors.
+**Ask** is a conversation about a deck. Every message goes with the deck as Suggest sees it (every card with
+its rules text, the plan, the pinned cards, the format, the free slots) and the player's other cards in its
+colors, so the replies can recommend owned cards, and with the conversation so far (the newest messages that fit
+about 24k characters), including the changes Claude proposed in it and the ones the player made. Claude answers
+in words, naming cards by id (the app links them), and returns changes only when the conversation comes to some:
+the player asks for one, asks what to change, or agrees to one offered. The changes go through Suggest's checks
+(owned copies, at most 4, pinned cards stay, free slots first, a full deck keeps its size) against the deck the
+message was about, and nothing is made until the player presses its Apply; once the deck changes otherwise, a
+reply's changes no longer apply and the page says to ask again.
 
 Answers are stored in the database by the hash of everything they were asked from (prompt version, model,
-index version, language, request, format, colors, budget, deck, plan and the collection) and shared by
-every user, so the same question is never asked twice. A question runs as a job the page polls, so the
+index version, language, request, format, colors, budget, deck, plan, the conversation and the collection) and
+shared by every user, so the same question is never asked twice. A question runs as a job the page polls, so the
 player can leave the page meanwhile. When the server has sign-in, only signed-in users can have answers
 written, each within a daily limit. Without Claude on the server, the Decks page says so: there is no
 other deck builder.
@@ -110,6 +121,13 @@ other deck builder.
   plan and pins that are still in it stay), and lines naming no card are listed rather than guessed.
 - **How to play**: Claude reads the deck's cards (rules text from `texts.json.gz` of the index) and its plan
   under short ids and names cards only by those ids, so a guide cannot name a card the deck does not have.
+- **Ask**: a conversation with Claude about the deck ("why is this here?", "how does it do against aggro?",
+  "what could replace X?"). Your message shows at once and the reply when it is written (a job the page polls; you
+  can leave the page, and a reload waits for the same reply). Cards in a reply open like anywhere else. A change
+  the conversation comes to shows under the reply with an Apply button, made like a Suggest change (with Undo),
+  and only then; the deck's plan, when it has one, notes what the new card does. The conversation is kept with
+  the deck, on the server or on the device like the deck, moves with it to the account and is deleted with it;
+  **New conversation** starts over.
 
 ### Syncing from MTG Arena
 
@@ -212,10 +230,12 @@ executable; `--trace <folder>` writes every question and answer; `--lang pl` wri
 | `POST /api/decks/suggest` | Source plus `cards`, `pinned`, `plan?`, `colors?`, `budget?`, `maxCopies`, `request?` → the checked changes (free slots first, then swaps) and the plan after them, or a job id |
 | `POST /api/decks/ideas` | Source plus `format?`, `colors?` → six to ten deck ideas, each with the request that builds it, or a job id |
 | `POST /api/decks/guide` | `cards`, `plan?`, `format?`, `lang` → the guide (cached, or a job id); `cachedOnly` only looks, `refresh` writes it again |
-| `GET /api/ai/jobs/{id}` | A Claude job: running, done (with its deck, changes, ideas or guide) or failed |
+| `POST /api/decks/chat` | Ask: source (optional) plus the deck as for Suggest (`cards`, `pinned`, `plan?`, `colors?`, `format?`), the `conversation` so far and the player's `message` → Claude's reply (text with `[[Card Name]]` refs, and the changes it proposes, checked as Suggest's), or a job id; nothing changes |
+| `GET /api/ai/jobs/{id}` | A Claude job: running, done (with its deck, changes, ideas, guide or reply) or failed |
 | `POST /api/decks/complete` | Source plus `colors`, `cards` and `plan?` → the deck with owned copies, curve, sources and checks, its lands (basics too) listed like any card; with `lands: true` a mana base is added to its lands first |
 | `POST /api/decks/parse` | A pasted deck list → its cards, the sideboard left out and the lines that matched no card |
 | `GET/POST /api/custom-decks`, `PUT/DELETE /api/custom-decks/{id}` | The user's decks: name, colors, format, cards, pinned cards, plan |
+| `GET/PUT/DELETE /api/custom-decks/{id}/chat` | The conversation about one of them (Ask), oldest message first, with the changes proposed and made; deleted with the deck |
 | `GET /api/arena/collection` | The collection of MTG Arena running on the API's machine as compact Arena JSON; otherwise 422 `arena-not-running`, `arena-not-ready`, `arena-unsupported` or `arena-unreadable` |
 | `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/{id}` | The user's collections (name, kind, counts; `GET {id}` also the cards with mana cost, type, colors and images) |
 | `POST /api/collections/{id}/import` | `{ text, provider?, mode: replace\|merge }` → report plus the updated collection |
@@ -239,7 +259,7 @@ guard for cookie sessions.
 
 ## The language model
 
-Every question to the model (Build, Suggest, What can I build?, How to play) goes through one interface,
+Every question to the model (Build, Suggest, What can I build?, How to play, Ask) goes through one interface,
 `ILanguageModel` in `DeckBuilder.Core/Llm`: a system prompt, a JSON schema and the input in, a JSON answer that
 follows the schema out. The designer, the API and the CLI ask through it, and a setting picks who answers:
 
@@ -286,7 +306,7 @@ able to answer in JSON that follows a JSON schema.
 - Google sign-in through the ASP.NET Core Google handler, opened in a popup so the app keeps its
   state; a 30-day sliding cookie session (`SameSite=Lax`, HttpOnly).
 - SQLite via EF Core: POCO entities in `src/DeckBuilder.Api/Data/Entities.cs` (`User`,
-  `ExternalLogin`, collections, decks, Claude's answers), migrations in `Data/Migrations`, applied at
+  `ExternalLogin`, collections, decks and their conversations, Claude's answers), migrations in `Data/Migrations`, applied at
   startup. Database file: `App_Data/deckbuilder.db` (`ConnectionStrings:Default`).
 - The account menu appears only when a provider is configured.
 

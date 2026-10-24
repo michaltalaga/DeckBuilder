@@ -23,6 +23,9 @@ public sealed record ChangeAnswer(PoolCard? In, int Copies, IReadOnlyList<(PoolC
 public sealed record ChangesAnswer(string Name, string Pace, string Plan, IReadOnlyList<EnginePackage> Engine, int Lands,
     IReadOnlyList<ChangeAnswer> Changes, IReadOnlyList<CardNote> Notes);
 
+/// <summary>Claude's reply in a conversation about a deck as answered: its text (cards as [[Card Name]]) and the changes it proposes, not checked yet.</summary>
+public sealed record ChatAnswer(string Text, IReadOnlyList<ChangeAnswer> Changes);
+
 /// <summary>A card Claude would craft, by the name it gave.</summary>
 public sealed record NamedCraft(string Name, int Copies, string Why);
 
@@ -30,9 +33,9 @@ public sealed record NamedCraft(string Name, int Copies, string Why);
 public sealed record DeckIdea(string Name, Color Colors, string Pace, string Pitch, IReadOnlyList<string> KeyCards, string Request);
 
 /// <summary>
-/// The questions behind building and changing decks: the system prompts, the JSON Schemas of the answers (cards named only by the
-/// pool's short ids, so Claude cannot name a card that is not in it), the inputs, and reading the answers. Every question shows the
-/// cards' full rules text; the plan and engine Claude writes for a deck come back with later questions about it.
+/// The questions behind building, changing and talking about decks: the system prompts, the JSON Schemas of the answers (cards named
+/// only by the pool's short ids, so Claude cannot name a card that is not in it), the inputs, and reading the answers. Every question
+/// shows the cards' full rules text; the plan and engine Claude writes for a deck come back with later questions about it.
 /// </summary>
 public static partial class DesignPrompts
 {
@@ -201,12 +204,7 @@ public static partial class DesignPrompts
         ("plan", Schemas.Str()),
         ("engine", EngineSchema()),
         ("lands", Schemas.Int()),
-        ("changes", Schemas.Array(Schemas.Obj(
-            ("add", Schemas.Id(ids)),
-            ("copies", Schemas.Int()),
-            ("remove", Schemas.Array(Schemas.Obj(("card", Schemas.AnyId()), ("copies", Schemas.Int())))),
-            ("roles", Schemas.Array(Schemas.Enum(Roles.All))),
-            ("why", Schemas.Str())))),
+        ("changes", ChangeListSchema(ids)),
         ("notes", Schemas.Array(Schemas.Obj(("card", Schemas.AnyId()), ("roles", Schemas.Array(Schemas.Enum(Roles.All))), ("why", Schemas.Str())))))
         .ToJsonString();
 
@@ -216,29 +214,10 @@ public static partial class DesignPrompts
     {
         var sb = new StringBuilder();
         Header(sb, request, colorsFixed: true);
-        var inDeck = pool.Cards.Where(c => c.InDeck > 0).ToList();
-        var copies = inDeck.Sum(c => c.InDeck);
-        if (free == 0) sb.Append("The deck is full: ").Append(copies).Append(" cards. Every change takes out as many copies as it brings in.\n");
-        else if (hasLands) sb.Append("The deck has ").Append(copies).Append(" cards: ").Append(free).Append(" slots are free.\n");
-        else sb.Append("The deck has ").Append(copies).Append(" nonland cards and no lands yet; the app adds a mana base of about ").Append(lands)
-              .Append(" lands later, so ").Append(free).Append(" slots are free for nonland cards.\n");
+        Slots(sb, pool, free, lands, hasLands);
         sb.Append("Bring in at most ").Append(maxCopies).Append(" copies in all.\n");
-        if (plan is null || plan.Plan.Length == 0) sb.Append("The deck has no plan yet: write one from its cards.\n");
-        else
-        {
-            sb.Append("\nThe deck's plan (").Append(plan.Name).Append(", ").Append(plan.Pace).Append("): ").Append(plan.Plan).Append('\n');
-            foreach (var p in plan.Engine)
-                sb.Append("Engine, ").Append(p.Name).Append(": enablers ").Append(string.Join(", ", p.Enablers)).Append("; payoffs ")
-                  .Append(string.Join(", ", p.Payoffs)).Append(". ").Append(p.How).Append('\n');
-        }
-        sb.Append("\nThe deck (id · copies in deck and owned · name and cost · type · power/toughness, then the rules text):\n");
-        foreach (var c in inDeck) WriteDeckCard(sb, c, texts, plan);
-        var owned = pool.Cards.Where(c => c.InDeck == 0 && c.Owned > 0).ToList();
-        if (owned.Count > 0)
-        {
-            sb.Append("\nThe player's other cards that may join it:\n");
-            foreach (var c in owned) CardPool.Write(sb, c, texts);
-        }
+        Plan(sb, plan, "The deck has no plan yet: write one from its cards.\n");
+        DeckCards(sb, pool, texts, plan);
         var crafts = pool.Cards.Where(c => c.InDeck == 0 && c.Owned == 0).ToList();
         if (crafts.Count > 0)
         {
@@ -251,21 +230,133 @@ public static partial class DesignPrompts
 
     public static ChangesAnswer ReadChanges(JsonElement answer, CardPool pool)
     {
-        var changes = new List<ChangeAnswer>();
-        foreach (var item in Schemas.Items(answer, "changes"))
-        {
-            var id = Schemas.Text(item, "add");
-            var outs = new List<(PoolCard, int)>();
-            foreach (var r in Schemas.Items(item, "remove"))
-                if (pool.Get(Schemas.Text(r, "card")) is { } card && Schemas.Number(r, "copies") is > 0 and var n) outs.Add((card, n));
-            changes.Add(new ChangeAnswer(pool.Get(id), Schemas.Number(item, "copies"), outs, ReadRoles(item), Resolve(Schemas.Text(item, "why"), pool), id));
-        }
         var notes = new List<CardNote>();
         foreach (var item in Schemas.Items(answer, "notes"))
             if (pool.Get(Schemas.Text(item, "card")) is { } card) notes.Add(new CardNote(card.Card.Name, ReadRoles(item), Resolve(Schemas.Text(item, "why"), pool)));
         return new ChangesAnswer(Schemas.Text(answer, "name"), ReadPace(answer), Resolve(Schemas.Text(answer, "plan"), pool), ReadEngine(answer, pool),
-            Schemas.Number(answer, "lands"), changes, notes);
+            Schemas.Number(answer, "lands"), ReadChangeList(answer, pool), notes);
     }
+
+    // Ask: a conversation about a deck -------------------------------------------------------------------------------------------------
+
+    /// <summary>Part of the cache key of every reply: a new version writes new replies.</summary>
+    public const string ChatVersion = "chat-1";
+
+    /// <summary>Most characters of the earlier messages a question shows (about 6k tokens); older ones are left out.</summary>
+    public const int MaxConversationChars = 24_000;
+
+    /// <summary>Most characters of one earlier message a question shows.</summary>
+    public const int MaxTurnChars = 3_000;
+
+    public static string ChatSystem(Language lang) => $"""
+        You are an expert Magic: The Gathering player and deck builder. A player is talking with you about one of their 60-card
+        constructed decks for MTG Arena, best of one. The deck comes first in the list ("in deck"), then the player's other cards that may
+        join it ("owned"). Every card is listed with its full rules text under a short id (c1, c2, ...): read the text rather than
+        recalling the card. A card that is not listed is not in the player's collection.
+
+        Reply to the player's new message, with the conversation so far as its context:
+        - Answer what the player asked, about this deck and these cards: name the cards, the turns and the lines of play; no generic
+          advice that would fit any deck. Say so when the deck or the cards cannot do what the player wants.
+        - Refer to a listed card by its id in double brackets, like [[c3]], anywhere in your text: the app shows the card's name there
+          and the player can open it. A card that is not listed (one worth crafting, say) goes by its English name, without brackets.
+        - Keep it short: a few sentences, or a few lines starting with "- " when the player asks for several things. Plain text: no
+          headings, no bold.
+
+        Changes:
+        - Nothing you say changes the deck. The app shows each change you return under your reply, with a button: the player makes it,
+          or not.
+        - Return changes only when your reply recommends making them now: the player asks for a change, asks what to change, or agrees to
+          one you offered. A reply that explains returns none; when a change could help but the player did not ask for one, describe it
+          and offer it.
+        - Each change brings copies of one card in (add, copies) and takes copies out (remove), or nothing while the deck has free slots.
+          Fill the free slots before taking anything out; once the deck is full, every change takes out as many copies as it brings in.
+        - Never take out a pinned card: the player chose it. Never more than 4 copies of a card in the deck (1 when restricted); basic
+          lands are unlimited.
+        - Bring in only listed cards, at most the copies the player owns that the deck does not play yet; basic lands are free.
+        - For each change, the roles of the card brought in and why:
+        {RolesAndWhy}
+        Write the reply and why in {LanguageName(lang)}; card names stay in English.
+        """;
+
+    public static string ChatSchema(IReadOnlyList<string> ids) => Schemas.Obj(
+        ("reply", Schemas.Str()),
+        ("changes", ChangeListSchema(ids)))
+        .ToJsonString();
+
+    /// <param name="free">Slots the deck has left, for nonland cards when it has no lands yet.</param>
+    /// <param name="lands">Lands the deck plays, or will play once its mana base is added.</param>
+    /// <param name="conversation">The earlier messages, oldest first; the newest that fit <see cref="MaxConversationChars"/> are shown.</param>
+    public static string ChatInput(DeckRequest request, CardPool pool, CardTexts texts, DeckPlan? plan, int free, int lands, bool hasLands,
+        IReadOnlyList<ChatTurn> conversation, string message)
+    {
+        var sb = new StringBuilder();
+        Limits(sb, request, colorsFixed: true);
+        Slots(sb, pool, free, lands, hasLands);
+        Plan(sb, plan, "The deck has no plan written for it.\n");
+        DeckCards(sb, pool, texts, plan);
+
+        var shown = new List<string>();
+        var length = 0;
+        for (var i = conversation.Count - 1; i >= 0; i--)
+        {
+            var turn = Turn(conversation[i], pool);
+            if (length + turn.Length > MaxConversationChars) break;
+            shown.Insert(0, turn);
+            length += turn.Length;
+        }
+        if (shown.Count > 0)
+        {
+            sb.Append("\nThe conversation so far:\n");
+            if (shown.Count < conversation.Count) sb.Append('(').Append(conversation.Count - shown.Count).Append(" earlier messages are left out.)\n");
+            foreach (var turn in shown) sb.Append(turn);
+        }
+        sb.Append("\nThe player's new message, to reply to:\n").Append(Ids(message.Trim(), pool)).Append('\n');
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The reply with its card references made the app's (see <see cref="Linked"/>), and the changes it proposes, their reasons in plain
+    /// words.
+    /// </summary>
+    public static ChatAnswer ReadChat(JsonElement answer, CardPool pool) => new(Linked(Schemas.Text(answer, "reply"), pool), ReadChangeList(answer, pool));
+
+    /// <summary>
+    /// Card references in Claude's words as the app shows them: [[c3]], and [[Name]] of a card in the question, become [[Name]], and so does
+    /// an id without brackets; brackets around anything else are dropped.
+    /// </summary>
+    public static string Linked(string text, CardPool pool)
+        => RefPattern().Replace(text, m =>
+        {
+            if (!m.Groups[1].Success) return pool.Get(m.Value) is { } bare ? "[[" + bare.Card.Name + "]]" : m.Value;
+            var inner = m.Groups[1].Value.Trim();
+            return (pool.Get(inner) ?? pool.Named(inner)) is { } card ? "[[" + card.Card.Name + "]]" : inner;
+        }).Trim();
+
+    /// <summary>An earlier message as Claude reads it: who wrote it, its cards by id, and the changes Claude proposed in it.</summary>
+    private static string Turn(ChatTurn turn, CardPool pool)
+    {
+        var text = turn.Text.Trim();
+        if (text.Length > MaxTurnChars) text = text[..MaxTurnChars] + "…";
+        var sb = new StringBuilder();
+        sb.Append(turn.Player ? "Player: " : "You: ").Append(Ids(text, pool)).Append('\n');
+        if (turn.Proposed.Count > 0)
+            sb.Append("   Changes you proposed: ").Append(string.Join("; ", turn.Proposed.Select(p =>
+                $"{p.Copies} {Ref(p.Card, pool)} in{(p.Out.Count > 0 ? " for " + string.Join(", ", p.Out.Select(o => $"{o.Copies} {Ref(o.Card, pool)}")) : "")}, {(p.Made ? "made" : "not made")}")))
+              .Append(".\n");
+        return sb.ToString();
+    }
+
+    /// <summary>Cards named [[Name]] in the app's words, by their ids in the question; names of cards it does not show lose the brackets.</summary>
+    private static string Ids(string text, CardPool pool)
+        => BracketPattern().Replace(text, m => pool.Named(m.Groups[1].Value.Trim()) is { } card ? "[[" + card.Id + "]]" : m.Groups[1].Value.Trim());
+
+    private static string Ref(string name, CardPool pool) => pool.Named(name) is { } card ? "[[" + card.Id + "]]" : name;
+
+    [GeneratedRegex(@"\[\[([^\[\]]{1,160})\]\]|\bc\d+\b")]
+    private static partial Regex RefPattern();
+
+    [GeneratedRegex(@"\[\[([^\[\]]{1,160})\]\]")]
+    private static partial Regex BracketPattern();
 
     // Crafts named by Claude, for formats with too many cards to list ---------------------------------------------------------------
 
@@ -360,10 +451,77 @@ public static partial class DesignPrompts
     {
         var text = request.Text.Trim();
         sb.Append("Request: ").Append(text.Length > 0 ? text : "(none: the strongest deck these cards make)").Append('\n');
+        Limits(sb, request, colorsFixed);
+    }
+
+    /// <summary>The format, the colors and the wildcards a question keeps to.</summary>
+    private static void Limits(StringBuilder sb, DeckRequest request, bool colorsFixed)
+    {
         sb.Append("Format: ").Append(request.Format is { } f ? Formats.Key(f) + " (every card listed is legal in it)" : "any (no format limits)").Append('\n');
         if (request.Colors is { } colors) sb.Append("Colors: ").Append(Colors.ToCode(colors)).Append(colorsFixed ? " (every card listed is in these colors)\n" : "\n");
         else if (!colorsFixed) sb.Append("Colors: open, choose them\n");
         if (request.Budget.Total > 0) sb.Append("Wildcards to craft with: ").Append(request.Budget).Append('\n');
+    }
+
+    /// <summary>How full the deck is: the slots it has free (for nonland cards while it has no lands yet), or that it is full.</summary>
+    private static void Slots(StringBuilder sb, CardPool pool, int free, int lands, bool hasLands)
+    {
+        var copies = pool.Cards.Sum(c => c.InDeck);
+        if (free == 0) sb.Append("The deck is full: ").Append(copies).Append(" cards. Every change takes out as many copies as it brings in.\n");
+        else if (hasLands) sb.Append("The deck has ").Append(copies).Append(" cards: ").Append(free).Append(" slots are free.\n");
+        else sb.Append("The deck has ").Append(copies).Append(" nonland cards and no lands yet; the app adds a mana base of about ").Append(lands)
+              .Append(" lands later, so ").Append(free).Append(" slots are free for nonland cards.\n");
+    }
+
+    /// <summary>The deck's plan and its engine, or <paramref name="none"/> when it has no plan.</summary>
+    private static void Plan(StringBuilder sb, DeckPlan? plan, string none)
+    {
+        if (plan is null || plan.Plan.Length == 0)
+        {
+            sb.Append(none);
+            return;
+        }
+        sb.Append("\nThe deck's plan (").Append(plan.Name).Append(", ").Append(plan.Pace).Append("): ").Append(plan.Plan).Append('\n');
+        foreach (var p in plan.Engine)
+            sb.Append("Engine, ").Append(p.Name).Append(": enablers ").Append(string.Join(", ", p.Enablers)).Append("; payoffs ")
+              .Append(string.Join(", ", p.Payoffs)).Append(". ").Append(p.How).Append('\n');
+    }
+
+    /// <summary>The deck's cards with their roles in it, then the player's other cards that may join it.</summary>
+    private static void DeckCards(StringBuilder sb, CardPool pool, CardTexts texts, DeckPlan? plan)
+    {
+        sb.Append("\nThe deck (id · copies in deck and owned · name and cost · type · power/toughness, then the rules text):\n");
+        foreach (var c in pool.Cards.Where(c => c.InDeck > 0)) WriteDeckCard(sb, c, texts, plan);
+        var owned = pool.Cards.Where(c => c.InDeck == 0 && c.Owned > 0).ToList();
+        if (owned.Count > 0)
+        {
+            sb.Append("\nThe player's other cards that may join it:\n");
+            foreach (var c in owned) CardPool.Write(sb, c, texts);
+        }
+    }
+
+    /// <summary>Changes as Claude returns them: a card brought in by id, its copies, the copies taken out for it, its roles and why.</summary>
+    private static JsonObject ChangeListSchema(IReadOnlyList<string> ids) => Schemas.Array(Schemas.Obj(
+        ("add", Schemas.Id(ids)),
+        ("copies", Schemas.Int()),
+        ("remove", Schemas.Array(Schemas.Obj(("card", Schemas.AnyId()), ("copies", Schemas.Int())))),
+        ("roles", Schemas.Array(Schemas.Enum(Roles.All))),
+        ("why", Schemas.Str())));
+
+    private static List<ChangeAnswer> ReadChangeList(JsonElement answer, CardPool pool)
+    {
+        var changes = new List<ChangeAnswer>();
+        foreach (var item in Schemas.Items(answer, "changes"))
+        {
+            var id = Schemas.Text(item, "add");
+            var outs = new List<(PoolCard, int)>();
+            foreach (var r in Schemas.Items(item, "remove"))
+                if (pool.Get(Schemas.Text(r, "card")) is { } card && Schemas.Number(r, "copies") is > 0 and var n) outs.Add((card, n));
+            // A reason is plain words: a card named in brackets or by id is just its name there.
+            var why = Linked(Schemas.Text(item, "why"), pool).Replace("[[", "", StringComparison.Ordinal).Replace("]]", "", StringComparison.Ordinal);
+            changes.Add(new ChangeAnswer(pool.Get(id), Schemas.Number(item, "copies"), outs, ReadRoles(item), why, id));
+        }
+        return changes;
     }
 
     /// <summary>A deck card with its role and reason from the plan, when it has them.</summary>

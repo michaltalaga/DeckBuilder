@@ -9,6 +9,7 @@ import type {
   AnalyzeRequest,
   AnalyzeResponse,
   CardChangeResult,
+  ChatMessageDto,
   CollectionSummary,
   CustomDeckDto,
   DeckDto,
@@ -350,14 +351,15 @@ function newId(): string {
 }
 
 export async function loadCustomDecks(): Promise<void> {
+  // Conversations are kept where the decks are: they load again from there.
   if (!getState().user) {
     const list = await deviceDecks();
-    setState({ custom: Object.fromEntries(list.map((d) => [d.id, d])), customDecks: {} });
+    setState({ custom: Object.fromEntries(list.map((d) => [d.id, d])), customDecks: {}, chats: {} });
     return;
   }
   try {
     const list = await api.listCustomDecks();
-    setState({ custom: Object.fromEntries(list.map((d) => [d.id, d])), customDecks: {} });
+    setState({ custom: Object.fromEntries(list.map((d) => [d.id, d])), customDecks: {}, chats: {} });
   } catch {
     if (getState().custom === null) setState({ custom: {} });
   }
@@ -430,12 +432,18 @@ export async function addLandsToCustomDeck(id: string): Promise<number> {
   return added;
 }
 
+/** Deletes a deck and the conversation about it (the server deletes that with the deck). */
 export async function deleteCustomDeck(id: string): Promise<void> {
   if (getState().user) await api.deleteCustomDeck(id);
   const custom = { ...(getState().custom ?? {}) };
   delete custom[id];
-  setState({ custom });
-  if (!getState().user) await storeDeviceDecks(custom);
+  const chats = { ...getState().chats };
+  delete chats[id];
+  setState({ custom, chats });
+  if (!getState().user) {
+    await storeDeviceDecks(custom);
+    await storage.remove(storage.chatKey(id));
+  }
 }
 
 /** The deck as the server shows it against the cards in scope: owned copies, curve, sources, checks. */
@@ -469,17 +477,31 @@ async function moveDeviceDecks(): Promise<void> {
   else await moveDeviceDecksNow();
 }
 
-/** The one changed last moves last, so it stays first in the list; a deck that cannot move stays here for the next try. */
+/**
+ * The one changed last moves last, so it stays first in the list; a deck that cannot move stays here for the next try. The conversation
+ * about a deck moves with it.
+ */
 async function moveDeviceDecksNow(): Promise<void> {
   const list = await deviceDecks();
   if (list.length === 0) return;
   const left: CustomDeckDto[] = [];
   for (const d of [...list].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
+    let created: CustomDeckDto;
     try {
-      await api.createCustomDeck({ name: d.name, colors: d.colors, format: d.format ?? null, cards: d.cards, pinned: d.pinned, plan: d.plan ?? null });
+      created = await api.createCustomDeck({ name: d.name, colors: d.colors, format: d.format ?? null, cards: d.cards, pinned: d.pinned, plan: d.plan ?? null });
     } catch {
       left.push(d);
+      continue;
     }
+    const chat = await storage.getJson<ChatMessageDto[]>(storage.chatKey(d.id));
+    if (chat?.length) {
+      try {
+        await api.saveDeckChat(created.id, chat);
+      } catch {
+        // The deck moved: its conversation is lost rather than kept here, where nothing would read it.
+      }
+    }
+    await storage.remove(storage.chatKey(d.id));
   }
   if (left.length === 0) await storage.remove(storage.keys.decks);
   else await storage.setJson(storage.keys.decks, left);

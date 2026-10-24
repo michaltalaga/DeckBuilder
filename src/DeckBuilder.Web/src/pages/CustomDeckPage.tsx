@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { addLandsToCustomDeck, deleteCustomDeck, ensureCustomDeck, saveCustomDeck, toast } from '../actions';
 import AddCardBox from '../components/AddCardBox';
+import AskPanel from '../components/AskPanel';
 import CardDialog from '../components/CardDialog';
 import DeckImportSheet from '../components/DeckImportSheet';
 import { cardPreview } from '../components/CardPreview';
@@ -22,7 +23,7 @@ import { useT } from '../i18n';
 import { useAppState } from '../store';
 import type { CardHit, DeckCardDto, DeckDto, EntryDto } from '../types';
 
-const tabs = ['cards', 'guide', 'suggest'] as const;
+const tabs = ['cards', 'guide', 'suggest', 'ask'] as const;
 type Tab = (typeof tabs)[number];
 
 /** What a card does in the deck: its reason from the plan, or its roles. */
@@ -33,7 +34,7 @@ function noteOf(t: (key: string) => string, e: EntryDto | undefined): string {
 
 /**
  * A deck of the player's: built by Claude or card by card. Its plan and engine, its cards with what each one does, the guide to playing
- * it, and Claude's next cards (Suggest) or swaps once it is full (Improve).
+ * it, Claude's next cards (Suggest) or swaps once it is full (Improve), and a conversation with Claude about it (Ask).
  */
 export default function CustomDeckPage() {
   const { id = '' } = useParams();
@@ -130,7 +131,8 @@ export default function CustomDeckPage() {
   }
 
   // The dialog of a card the deck plays shows the deck's copies of it; on the Cards tab a spell's copies change there as on its row.
-  const openCopies = open && tab !== 'suggest' ? chosen.find((c) => c.name === open.name)?.copies : undefined;
+  // A card a change brings in shows the copies the change brings.
+  const openCopies = open && tab !== 'suggest' && tab !== 'ask' ? chosen.find((c) => c.name === open.name)?.copies : undefined;
   const openEditable = tab === 'cards' && open !== null && openCopies !== undefined;
 
   function setOpenCopies(copies: number) {
@@ -283,6 +285,7 @@ export default function CustomDeckPage() {
       {tab !== 'cards' && spellCopies === 0 && <Alert severity="info">{t('build.first')}</Alert>}
       {tab === 'guide' && deck && spellCopies > 0 && <GuidePanel deck={deck} plan={custom.plan ?? null} onOpenCard={(n) => setOpen(entryOf(n) ?? null)} format={custom.format ?? s.format} />}
       {tab === 'suggest' && deck && spellCopies > 0 && <SuggestPanel key={id} custom={custom} deck={deck} onOpenEntry={setOpen} />}
+      {tab === 'ask' && deck && spellCopies > 0 && <AskPanel key={id} custom={custom} deck={deck} onOpenEntry={setOpen} />}
 
       {tab === 'cards' && (
         <>

@@ -38,7 +38,8 @@ export function CardName({ name, children }: { name: string; children?: ReactNod
   );
 }
 
-function imageByName(name: string, back = false): string {
+/** A card's image by its name (a redirect to Scryfall's CDN), for a card whose own images are not at hand. */
+export function imageByName(name: string, back = false): string {
   return `/api/cards/image?name=${encodeURIComponent(name)}${back ? '&back=true' : ''}`;
 }
 

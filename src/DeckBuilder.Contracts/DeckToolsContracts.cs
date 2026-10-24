@@ -1,8 +1,8 @@
 namespace DeckBuilder.Contracts;
 
 // Decks built and changed by Claude from the player's own cards (Build, Suggest, Improve, What can I build?), the guide to playing a
-// deck, and the decks a signed-in user keeps. The cards a request may use come from the source, as in the analysis: collection text,
-// or the signed-in user's stored collections.
+// deck, conversations about a deck (Ask), and the decks a signed-in user keeps. The cards a request may use come from the source, as in
+// the analysis: collection text, or the signed-in user's stored collections.
 
 /// <summary>Copies of one card of a deck list, by exact card name; basic lands are listed like any card.</summary>
 public sealed record DeckCardDto(string Name, int Copies);
@@ -132,8 +132,63 @@ public sealed record GuideResponse(string Status, GuideDto? Guide = null, string
 
 public sealed record CardRefDto(string Name, string ManaCost, string TypeLine, string? Image, string? ImageLarge, string? ImageBack);
 
-/// <summary>A Claude job: "running", "done" (with the answer of its kind: guide, design, changes or ideas) or "failed".</summary>
-public sealed record AiJobDto(string Status, string Kind, GuideDto? Guide = null, DesignDto? Design = null, ChangesDto? Changes = null, IdeasDto? Ideas = null, string? Error = null);
+/// <summary>
+/// A message of a conversation about a deck (Ask), as the app keeps it: the player's (<paramref name="Role"/> "player") or Claude's
+/// ("claude"); texts refer to cards as [[Card Name]]. Claude's carries the changes it proposed, checked against <paramref name="Deck"/>
+/// (the deck's cards then, which had <paramref name="Free"/> free slots), the changes the checks refused and the ones the player made
+/// (<paramref name="Applied"/>, by index, in the order made). A player's message waiting for its reply carries the deck it asks about
+/// and the job writing the reply.
+/// </summary>
+public sealed record ChatMessageDto(
+    string Role,
+    string Text,
+    DateTime At,
+    IReadOnlyList<ChangeDto>? Changes = null,
+    int Free = 0,
+    IReadOnlyList<string>? Dropped = null,
+    IReadOnlyList<DeckCardDto>? Deck = null,
+    IReadOnlyList<int>? Applied = null,
+    string? Job = null);
+
+/// <summary>Who wrote a message of a conversation about a deck.</summary>
+public static class ChatRoles
+{
+    public const string Player = "player";
+    public const string Claude = "claude";
+}
+
+/// <summary>The conversation about a deck the user keeps, oldest message first.</summary>
+public sealed record DeckChatDto(IReadOnlyList<ChatMessageDto> Messages);
+
+/// <summary>
+/// Ask: the player's <paramref name="Message"/> about a deck, with the conversation so far (oldest first, as kept). The deck as for
+/// Suggest: its cards, pinned cards, plan, colors and format; the source gives the player's other cards that may join it (none without
+/// one). Nothing changes: the reply proposes changes for the player to make.
+/// </summary>
+public sealed record DeckChatRequest(
+    string? Text,
+    string? Provider,
+    string? Format,
+    string? Lang,
+    string? Colors,
+    IReadOnlyList<DeckCardDto> Cards,
+    IReadOnlyList<string>? Pinned,
+    DeckPlanDto? Plan,
+    IReadOnlyList<ChatMessageDto>? Conversation,
+    string? Message,
+    IReadOnlyList<Guid>? CollectionIds = null);
+
+/// <summary>
+/// Claude's reply: its text (cards as [[Card Name]]) and the changes it proposes, every one checked as Suggest's are (none when it only
+/// answers); <paramref name="Free"/> slots the deck had, <paramref name="Dropped"/> the changes the checks refused, with why.
+/// </summary>
+public sealed record ChatReplyDto(string Text, IReadOnlyList<ChangeDto> Changes, int Free, IReadOnlyList<string> Dropped, DateTime CreatedAt);
+
+public sealed record ChatResponse(string Status, ChatReplyDto? Reply = null, string? JobId = null, string? Error = null);
+
+/// <summary>A Claude job: "running", "done" (with the answer of its kind: guide, design, changes, ideas or chat) or "failed".</summary>
+public sealed record AiJobDto(string Status, string Kind, GuideDto? Guide = null, DesignDto? Design = null, ChangesDto? Changes = null, IdeasDto? Ideas = null, string? Error = null,
+    ChatReplyDto? Chat = null);
 
 /// <summary>
 /// A deck the user keeps: <paramref name="Colors"/> are picked on top of the cards' own, <paramref name="Cards"/> are its cards (lands

@@ -139,6 +139,13 @@ public static class DeckMapper
         changes.Dropped,
         DateTime.UtcNow);
 
+    public static ChatReplyDto ToChatReply(ChatReply reply, IReadOnlyDictionary<int, int> owned) => new(
+        reply.Text,
+        reply.Changes.Select(c => ToChange(c, owned)).ToList(),
+        reply.Free,
+        reply.Dropped,
+        DateTime.UtcNow);
+
     public static IdeasDto ToIdeas(IReadOnlyList<DeckIdea> ideas) => new(
         ideas.Select(i => new DeckIdeaDto(i.Name, Colors.ToCode(i.Colors), i.Pace, i.Pitch, i.KeyCards, i.Request)).ToList(),
         DateTime.UtcNow);

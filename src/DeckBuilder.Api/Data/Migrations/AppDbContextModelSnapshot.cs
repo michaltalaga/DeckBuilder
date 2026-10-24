@@ -154,6 +154,23 @@ namespace DeckBuilder.Api.Data.Migrations
                     b.ToTable("CustomDecks");
                 });
 
+            modelBuilder.Entity("DeckBuilder.Api.Data.DeckChat", b =>
+                {
+                    b.Property<Guid>("DeckId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MessagesJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("DeckId");
+
+                    b.ToTable("DeckChats");
+                });
+
             modelBuilder.Entity("DeckBuilder.Api.Data.ExternalLogin", b =>
                 {
                     b.Property<int>("Id")
@@ -250,6 +267,17 @@ namespace DeckBuilder.Api.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("DeckBuilder.Api.Data.DeckChat", b =>
+                {
+                    b.HasOne("DeckBuilder.Api.Data.CustomDeck", "Deck")
+                        .WithOne()
+                        .HasForeignKey("DeckBuilder.Api.Data.DeckChat", "DeckId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Deck");
                 });
 
             modelBuilder.Entity("DeckBuilder.Api.Data.ExternalLogin", b =>

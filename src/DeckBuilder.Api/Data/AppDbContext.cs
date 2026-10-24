@@ -22,6 +22,8 @@ public class AppDbContext : DbContext
 
     public DbSet<CustomDeck> CustomDecks => Set<CustomDeck>();
 
+    public DbSet<DeckChat> DeckChats => Set<DeckChat>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         // SQLite keeps no time zone. Every DateTime is written as UTC, so read it back as UTC: the API then always sends "…Z".
@@ -67,6 +69,13 @@ public class AppDbContext : DbContext
             deck.Property(d => d.PinnedJson).IsRequired();
             deck.HasIndex(d => d.UserId);
             deck.HasOne(d => d.User).WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<DeckChat>(chat =>
+        {
+            chat.HasKey(c => c.DeckId);
+            chat.Property(c => c.MessagesJson).IsRequired();
+            chat.HasOne(c => c.Deck).WithOne().HasForeignKey<DeckChat>(c => c.DeckId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<User>(user =>

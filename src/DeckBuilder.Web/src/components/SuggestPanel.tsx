@@ -6,11 +6,10 @@ import { deckSource, isArenaFormat, waitForJob } from '../deckTools';
 import { useT } from '../i18n';
 import { readPref, writePref } from '../prefs';
 import { useAppState } from '../store';
-import type { AiStatus, ChangeDto, ChangesDto, CustomDeckDto, DeckCardDto, DeckDto, EntryDto } from '../types';
+import type { AiStatus, ChangesDto, CustomDeckDto, DeckCardDto, DeckDto, EntryDto } from '../types';
 import BudgetPicker, { readBudget, writeBudget } from './BudgetPicker';
-import { cardPreview, cardTap } from './CardPreview';
+import ChangeLine, { landsOf } from './ChangeLine';
 import { Icon } from './Icons';
-import ManaCost from './ManaCost';
 import QuantityStepper from './QuantityStepper';
 import { Alert, Chip, Paper, Progress } from './Ui';
 
@@ -18,28 +17,6 @@ import { Alert, Chip, Paper, Progress } from './Ui';
 const suggestSteps = ['5', '10', '20', '60'] as const;
 
 const changeSteps = ['4', '8', '12', '16', '20'] as const;
-
-/** The card a change brings in, as the card dialog shows it. */
-export function changeEntry(c: ChangeDto): EntryDto {
-  return {
-    name: c.card.name,
-    copies: c.copies,
-    owned: c.owned,
-    manaCost: c.card.manaCost,
-    typeLine: c.card.typeLine,
-    roles: c.roles,
-    why: c.why,
-    image: c.card.image,
-    imageLarge: c.card.imageLarge,
-    imageBack: c.card.imageBack,
-    rarity: c.rarity,
-  };
-}
-
-/** Whether the deck lists the card among its lands (basics among them). */
-function isLandIn(deck: DeckDto, name: string): boolean {
-  return deck.lands.some((e) => e.name === name);
-}
 
 /**
  * Suggest and Improve: Claude reads the deck with its plan (and writes one for a deck started by hand) and the player's other cards in
@@ -131,7 +108,7 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
     let cards: DeckCardDto[] = custom.cards;
     for (const i of indexes) {
       const change = result.changes[i];
-      cards = applyChange(cards, change, (name) => (name === change.card.name ? /\bLand\b/.test(change.card.typeLine) : isLandIn(deck, name)));
+      cards = applyChange(cards, change, landsOf(deck, change));
     }
     setBusy(true);
     try {
@@ -156,66 +133,7 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
     }
   }
 
-  const entries = [...deck.creatures, ...deck.spells, ...deck.lands];
-  const entryOf = (name: string) => entries.find((e) => e.name === name);
-  const thumb = (image?: string | null) =>
-    image ? <img className="card-thumb" src={image} alt="" loading="lazy" decoding="async" crossOrigin="anonymous" /> : <span className="card-thumb placeholder" />;
   const open = result ? result.changes.map((_, i) => i).filter((i) => !done.includes(i)) : [];
-
-  const line = (change: ChangeDto, i: number) => {
-    const made = done.includes(i);
-    return (
-      <div key={i} className={`swap${made ? ' swap-made' : ''}`}>
-        <div className="swap-change">
-          <div className="swap-side">
-            {change.out.map((c) => {
-              const e = entryOf(c.name);
-              return (
-                <span key={c.name} className="swap-card" {...cardTap(c.name, e?.imageLarge, e?.imageBack)}>
-                  {thumb(e?.image)}
-                  <span className="swap-name">
-                    <span className="swap-copies">{c.copies}×</span> {c.name}
-                  </span>
-                </span>
-              );
-            })}
-            {change.out.length === 0 && <span className="muted small">{t('improve.swap.room', change.copies)}</span>}
-          </div>
-          <Icon name="arrow" size={18} className="swap-arrow" />
-          <div className="swap-side">
-            <button type="button" className="swap-card" onClick={() => onOpenEntry(changeEntry(change))} {...cardPreview(change.card.name, change.card.imageLarge, change.card.imageBack)}>
-              {thumb(change.card.image)}
-              <span className="swap-name">
-                <span className="swap-copies">{change.copies}×</span> {change.card.name} <ManaCost cost={change.card.manaCost} />
-              </span>
-            </button>
-          </div>
-          <button type="button" className="btn btn-filled btn-small swap-go" disabled={busy || made} onClick={() => void make([i])}>
-            {made ? t('suggest.done') : t(change.out.length > 0 ? 'improve.swap.replace' : 'improve.swap.add')}
-          </button>
-        </div>
-        <span className="card-sub swap-meta">
-          {change.craft === 0 ? (
-            <span className="badge badge-owned">{t('improve.owned')}</span>
-          ) : (
-            <span className={`badge rarity-${change.rarity}`}>
-              {t('improve.craft', change.craft)} · {t('rarity.' + change.rarity)}
-            </span>
-          )}{' '}
-          {change.roles.map((r) => (
-            <span key={r} className="role-chip">
-              {t('role.' + r)}
-            </span>
-          ))}
-        </span>
-        {change.why && (
-          <span className="addition-why">
-            <Icon name="sparkle" size={14} /> {change.why}
-          </span>
-        )}
-      </div>
-    );
-  };
 
   return (
     <>
@@ -310,7 +228,19 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
                 )}
               </div>
               <p className="muted small px-2 mb-1">{t(result.free > 0 ? 'suggest.help.free' : 'improve.swaps.help', result.free)}</p>
-              {result.changes.map(line)}
+              {result.changes.map((change, i) => (
+                <ChangeLine
+                  key={i}
+                  change={change}
+                  deck={deck}
+                  made={done.includes(i)}
+                  disabled={busy}
+                  action={t(change.out.length > 0 ? 'improve.swap.replace' : 'improve.swap.add')}
+                  doneText={t('suggest.done')}
+                  onMake={() => void make([i])}
+                  onOpenEntry={onOpenEntry}
+                />
+              ))}
             </Paper>
           )}
           {open.length === 0 && result.changes.length > 0 && (

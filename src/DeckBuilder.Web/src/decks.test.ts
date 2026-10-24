@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { addCopy, applyChange, colorCode, copyLimit, isBasicLand, planAfter, withCopies, withLands } from './decks';
+import { addCopy, applyChange, changesFit, colorCode, copyLimit, isBasicLand, planAfter, planWithChange, sameCards, withCopies, withLands } from './decks';
 import { deckList } from './deckTools';
-import type { ChangeDto, DeckCardDto, DeckDto, DeckPlanDto, EntryDto } from './types';
+import type { ChangeDto, ChatMessageDto, DeckCardDto, DeckDto, DeckPlanDto, EntryDto } from './types';
 
 const lands = new Set(['Swamp', 'Island', 'Dismal Backwater']);
 const isLand = (name: string) => lands.has(name);
@@ -49,6 +49,46 @@ describe('applying a change', () => {
   it('orders colors as WUBRG', () => {
     expect(colorCode(['G', 'W', 'B', 'x', 'W'])).toBe('WBG');
     expect(colorCode('')).toBe('');
+  });
+});
+
+describe('changes proposed in a conversation', () => {
+  const plan: DeckPlanDto = { name: 'Dimir', pace: 'control', plan: 'Answer everything.', engine: [], lands: 24, notes: [{ name: 'Murder', roles: ['interaction'], why: 'kills' }] };
+
+  it('keeps the deck its plan, noting what the card brought in does', () => {
+    const swap = { ...change('Stab', 4, [{ name: 'Murder', copies: 4 }]), why: 'Cheaper removal.' };
+    const cards = applyChange(deck, swap, isLand);
+    const after = planWithChange(plan, swap, cards)!;
+    expect(after.plan).toBe('Answer everything.');
+    expect(after.notes).toEqual([{ name: 'Stab', roles: ['interaction'], why: 'Cheaper removal.' }]);
+    // A deck without a plan gets none from a conversation.
+    expect(planWithChange(null, swap, cards)).toBeNull();
+  });
+
+  it('compares decks by their copies of each card, in any order', () => {
+    expect(sameCards(deck, [...deck].reverse())).toBe(true);
+    expect(sameCards(deck, [...deck, { name: 'Opt', copies: 0 }])).toBe(true);
+    expect(sameCards(deck, withCopies(deck, 'Swamp', 9))).toBe(false);
+    expect(sameCards(deck, deck.slice(1))).toBe(false);
+  });
+
+  it('lets the changes of a reply be made while the deck is the one they were checked against', () => {
+    const reply: ChatMessageDto = {
+      role: 'claude',
+      text: 'Two swaps.',
+      at: '2026-10-24T12:00:00Z',
+      changes: [change('Stab', 2, [{ name: 'Opt', copies: 2 }]), change('Island', 2, [{ name: 'Swamp', copies: 2 }])],
+      deck,
+      applied: [],
+    };
+    expect(changesFit(reply, deck)).toBe(true);
+    // One change made: the deck is the one checked with that change, and the other change still fits.
+    const afterFirst = applyChange(deck, reply.changes![0], isLand);
+    expect(changesFit({ ...reply, applied: [0] }, afterFirst)).toBe(true);
+    expect(changesFit(reply, afterFirst)).toBe(false);
+    // Changed otherwise since: no change of the reply fits any more.
+    expect(changesFit(reply, withCopies(deck, 'Murder', 3))).toBe(false);
+    expect(changesFit({ ...reply, deck: null }, deck)).toBe(false);
   });
 });
 

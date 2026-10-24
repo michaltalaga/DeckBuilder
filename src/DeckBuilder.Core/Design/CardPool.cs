@@ -49,6 +49,9 @@ public sealed class CardPool
 
     public PoolCard? Of(Card card) => _byCard.GetValueOrDefault(card.Id);
 
+    /// <summary>The card with this name, in any case; null when the pool has none.</summary>
+    public PoolCard? Named(string name) => Cards.FirstOrDefault(c => string.Equals(c.Card.Name, name, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// The deck's cards first (whatever they are, basic lands too), then, unless not <paramref name="others"/>, owned cards that may join
     /// it: no basic lands, legal in the format, within <paramref name="colors"/> (any color when null), on MTG Arena when the format is one

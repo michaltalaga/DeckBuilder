@@ -53,7 +53,8 @@ public sealed class DeckChanges
 /// designs the deck (a plan, an engine of enablers and payoffs, every spell with its role); the app checks the rules (copies owned or
 /// crafted within the wildcards, 60 cards, legality, colors), builds the mana base, checks the curve, the sources and the roles, and
 /// asks Claude once to revise a deck the checks find problems in. Crafting is a second pass: Claude swaps in cards the player could
-/// craft, every one checked against the card data and the wildcards.
+/// craft, every one checked against the card data and the wildcards. Ask is a conversation about a deck, whose changes are checked the
+/// same way and made only by the player.
 /// </summary>
 public sealed class DeckDesigner
 {
@@ -261,8 +262,7 @@ public sealed class DeckDesigner
 
     private async Task<DeckChanges> ChangesAsync(DeckRequest request, DeckSoFar deck, Collection collection, bool crafting, CancellationToken ct)
     {
-        var colors = deck.Cards.Where(x => !x.Card.IsBasicLand).Aggregate(deck.Colors, (c, x) => c | x.Card.Identity);
-        if (colors == Color.None) colors = request.Colors ?? Color.None;
+        var colors = ColorsOf(deck, request);
         Color? within = colors == Color.None ? null : colors;
         var dropped = new List<string>();
         var crafts = new List<Card>();
@@ -276,12 +276,7 @@ public sealed class DeckDesigner
         }
 
         var pool = CardPool.Build(_index, collection, request.Format, within, deck.Cards, deck.Pinned, crafts, budget: crafting ? request.Budget : null);
-        var spells = deck.Cards.Where(x => !x.Card.IsLand).Sum(x => x.Copies);
-        var landCopies = deck.Cards.Where(x => x.Card.IsLand).Sum(x => x.Copies);
-        var hasLands = landCopies > 0;
-        var plannedLands = hasLands ? landCopies : deck.Plan is { Lands: > 0 } p ? p.Lands : DeckChecks.LandsFor(AverageMv(deck.Cards));
-        var free = Math.Max(0, hasLands ? DeckChecks.DeckSize - spells - landCopies : DeckChecks.DeckSize - plannedLands - spells);
-        var maxCopies = Math.Max(1, free > 0 ? Math.Min(free, deck.MaxCopies) : deck.MaxCopies);
+        var (free, plannedLands, hasLands, maxCopies) = Slots(deck);
         var input = DesignPrompts.ChangesInput(request with { Colors = within }, pool, _texts, deck.Plan, free, plannedLands, hasLands, maxCopies);
         Report($"Claude {(free > 0 ? "picks the next cards" : "suggests changes")} from {pool.Cards.Count} cards (about {input.Length / 4000}k tokens)");
         var answer = DesignPrompts.ReadChanges(await AskAsync(DesignPrompts.ChangesSystem(request.Language, crafting && pool.Cards.Any(x => x.CraftRarity is not null)),
@@ -391,6 +386,31 @@ public sealed class DeckDesigner
         return cards;
     }
 
+    // Ask --------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Claude's reply to the player's <paramref name="message"/> about a deck, with the conversation so far: Claude reads the deck with
+    /// its plan and the player's other cards in its colors, answers in words, and proposes changes when the conversation comes to some.
+    /// Every change is checked as Suggest's are (owned copies, at most 4, pinned cards stay, free slots first, a full deck keeps its
+    /// size); none is made.
+    /// </summary>
+    public async Task<ChatReply> ChatAsync(DeckRequest request, DeckSoFar deck, Collection collection, IReadOnlyList<ChatTurn> conversation, string message,
+        CancellationToken ct)
+    {
+        _calls = 0;
+        var colors = ColorsOf(deck, request);
+        Color? within = colors == Color.None ? null : colors;
+        var pool = CardPool.Build(_index, collection, request.Format, within, deck.Cards, deck.Pinned);
+        var (free, lands, hasLands, maxCopies) = Slots(deck);
+        var input = DesignPrompts.ChatInput(request with { Colors = within }, pool, _texts, deck.Plan, free, lands, hasLands, conversation, message);
+        Report($"Claude replies about the deck, with {pool.Cards.Count} cards (about {input.Length / 4000}k tokens)");
+        var answer = DesignPrompts.ReadChat(await AskAsync(DesignPrompts.ChatSystem(request.Language), DesignPrompts.ChatSchema(pool.Ids), input, ct), pool);
+        if (answer.Text.Length == 0) throw new DesignException("Claude's reply was empty.");
+        var dropped = new List<string>();
+        var changes = Check(answer.Changes, deck, free, maxCopies, WildcardBudget.None, dropped);
+        return new ChatReply { Text = answer.Text, Changes = changes, Free = free, Dropped = dropped, Calls = _calls };
+    }
+
     // Ideas ------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>What can I build? Six to ten deck ideas from the whole collection (in the format and colors asked, when given).</summary>
@@ -418,6 +438,27 @@ public sealed class DeckDesigner
     }
 
     private void Report(string message) => _progress?.Invoke(message);
+
+    /// <summary>The deck's colors: the ones picked and every color its cards need; the request's when the deck has none.</summary>
+    private static Color ColorsOf(DeckSoFar deck, DeckRequest request)
+    {
+        var colors = deck.Cards.Where(x => !x.Card.IsBasicLand).Aggregate(deck.Colors, (c, x) => c | x.Card.Identity);
+        return colors == Color.None ? request.Colors ?? Color.None : colors;
+    }
+
+    /// <summary>
+    /// The slots a deck has free (while it has no lands, for nonland cards next to the mana base it will get), the lands it plays or will
+    /// play, whether it has any, and the most copies changes to it may bring in.
+    /// </summary>
+    private static (int Free, int Lands, bool HasLands, int MaxCopies) Slots(DeckSoFar deck)
+    {
+        var spells = deck.Cards.Where(x => !x.Card.IsLand).Sum(x => x.Copies);
+        var landCopies = deck.Cards.Where(x => x.Card.IsLand).Sum(x => x.Copies);
+        var hasLands = landCopies > 0;
+        var lands = hasLands ? landCopies : deck.Plan is { Lands: > 0 } p ? p.Lands : DeckChecks.LandsFor(AverageMv(deck.Cards));
+        var free = Math.Max(0, hasLands ? DeckChecks.DeckSize - spells - landCopies : DeckChecks.DeckSize - lands - spells);
+        return (free, lands, hasLands, Math.Max(1, free > 0 ? Math.Min(free, deck.MaxCopies) : deck.MaxCopies));
+    }
 
     private bool EntersTapped(Card card) => _lists.EntersTapped(card);
 

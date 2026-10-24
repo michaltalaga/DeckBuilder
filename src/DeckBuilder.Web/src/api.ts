@@ -7,11 +7,15 @@ import type {
   CardChangeResult,
   CardSearchResult,
   ChangesResponse,
+  ChatMessageDto,
+  ChatResponse,
   CollectionDetail,
   CollectionSummary,
   CompleteDeckRequest,
   CustomDeckDto,
   DeckCardDto,
+  DeckChatDto,
+  DeckChatRequest,
   DeckDto,
   DeckSource,
   DesignResponse,
@@ -120,6 +124,11 @@ export function deckGuide(request: GuideRequest): Promise<GuideResponse> {
   return send<GuideResponse>('POST', '/api/decks/guide', request);
 }
 
+/** Ask: Claude's reply to a message about a deck; kept for the same question, being written (poll the job) or why it cannot be. */
+export function deckChat(request: DeckChatRequest): Promise<ChatResponse> {
+  return send<ChatResponse>('POST', '/api/decks/chat', request);
+}
+
 /** A Claude job; null once the server forgot it (restarted). */
 export async function aiJob(id: string): Promise<AiJobDto | null> {
   try {
@@ -159,6 +168,16 @@ export function updateCustomDeck(id: string, request: SaveCustomDeckRequest): Pr
 
 export function deleteCustomDeck(id: string): Promise<void> {
   return send<void>('DELETE', `/api/custom-decks/${encodeURIComponent(id)}`);
+}
+
+/** The conversation about a deck of the user's, oldest message first. */
+export async function getDeckChat(id: string): Promise<ChatMessageDto[]> {
+  return (await getJson<DeckChatDto>(`/api/custom-decks/${encodeURIComponent(id)}/chat`)).messages;
+}
+
+/** Keeps the conversation about a deck (none: a new one); returns the messages kept. */
+export async function saveDeckChat(id: string, messages: ChatMessageDto[]): Promise<ChatMessageDto[]> {
+  return (await send<DeckChatDto>('PUT', `/api/custom-decks/${encodeURIComponent(id)}/chat`, { messages })).messages;
 }
 
 /** The collection of MTG Arena running on this machine; throws ApiError 422 with a code ('arena-not-running', …) when it cannot be read. */

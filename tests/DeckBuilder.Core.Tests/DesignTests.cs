@@ -443,6 +443,96 @@ public class DeckDesignerTests
     }
 
     [Fact]
+    public void ReadsTheCardsOfAReplyAndTheChangesItProposes()
+    {
+        var pool = CardPool.Build(T.Index, Dimir.Owned(T), Format.Standard, Color.U | Color.B, [(T["Murder"], 4), (T["Opt"], 4)], ["Murder"]);
+        string Id(string name) => pool.Of(T[name])!.Id;
+        var answer = JsonDocument.Parse($$"""
+            {"reply":"[[{{Id("Murder")}}]] and [[opt]] stay; [[Black Lotus]] is not yours, and {{Id("Opt")}} is cheap.",
+             "changes":[
+               {"add":"{{Id("Terror")}}","copies":2,"remove":[{"card":"{{Id("Opt")}}","copies":2},{"card":"c999","copies":1}],"roles":["threat","nonsense"],
+                "why":"[[{{Id("Terror")}}]] ends the game sooner than {{Id("Opt")}}."},
+               {"add":"c999","copies":1,"remove":[],"roles":[],"why":""}]}
+            """).RootElement;
+
+        var chat = DesignPrompts.ReadChat(answer, pool);
+        // Cards of the question become [[Name]] for the app to show, whether by id, by name in any case or by a bare id; others lose the brackets.
+        Assert.Equal("[[Murder]] and [[Opt]] stay; Black Lotus is not yours, and [[Opt]] is cheap.", chat.Text);
+        Assert.Equal(2, chat.Changes.Count);
+        var terror = chat.Changes[0];
+        Assert.Equal(("Terror", 2), (terror.In!.Card.Name, terror.Copies));
+        Assert.Equal([("Opt", 2)], terror.Out.Select(o => (o.Card.Card.Name, o.Copies)));
+        Assert.Equal(["threat"], terror.Roles);
+        Assert.Equal("Terror ends the game sooner than Opt.", terror.Why);
+        // An id that names no card stays, for the checks to say why it was not taken.
+        Assert.Equal((null, "c999"), (chat.Changes[1].In, chat.Changes[1].InId));
+    }
+
+    [Fact]
+    public async Task RepliesWithTheConversationAndChecksTheChangesItProposes()
+    {
+        var full = new List<(Card, int)> { (T["Opt"], 4), (T["Murder"], 4), (T["Stab"], 4), (T["Drain"], 4), (T["Looter"], 4), (T["Cave Bat"], 4), (T["Refute"], 4), (T["Nighthawk"], 4), (T["Divination"], 4), (T["Swamp"], 12), (T["Island"], 12) };
+        var claude = new FakeClaude
+        {
+            Answer = (_, input, _) => JsonSerializer.Serialize(new
+            {
+                reply = $"Done: [[{Dimir.IdOf(input, "Terror")}]] comes in for [[{Dimir.IdOf(input, "Divination")}]].",
+                changes = new object[]
+                {
+                    new { add = Dimir.IdOf(input, "Terror"), copies = 2, remove = new[] { new { card = Dimir.IdOf(input, "Divination"), copies = 2 } }, roles = new[] { "threat" }, why = "A cheap finisher." },
+                    new { add = Dimir.IdOf(input, "Wurm"), copies = 1, remove = new[] { new { card = Dimir.IdOf(input, "Opt"), copies = 1 } }, roles = new[] { "threat" }, why = "A sweeper." },
+                    new { add = Dimir.IdOf(input, "Dismal Backwater"), copies = 4, remove = Array.Empty<object>(), roles = new[] { "ramp" }, why = "Fixing." },
+                },
+            }),
+        };
+        var deck = new DeckSoFar { Cards = full, Pinned = ["Opt"] };
+        IReadOnlyList<ChatTurn> conversation =
+        [
+            new(true, "Why is [[Murder]] here?", []),
+            new(false, "[[Murder]] kills anything. [[Terror]] could replace [[Divination]].", [new ProposedChange("Terror", 1, [("Divination", 1)], Made: false)]),
+        ];
+        var reply = await new DeckDesigner(T.Index, T.Texts, claude).ChatAsync(new DeckRequest { Format = Format.Standard }, deck, Dimir.Owned(T), conversation,
+            "Swap two Divinations for Terror.", CancellationToken.None);
+
+        var (system, schema, input) = claude.Questions.Single();
+        Assert.Contains("Nothing you say changes the deck.", system);
+        Assert.Contains("\"reply\"", schema);
+        Assert.Contains("The deck is full: 60 cards.", input);
+        Assert.Contains("4 in deck, pinned, 4 owned · Opt", input);
+        // The player's other cards may join the deck: owned, in its colors; no card to craft.
+        Assert.Contains("· Terror {6}{U}", input);
+        Assert.DoesNotContain("· Bolt", input);
+        Assert.DoesNotContain("· Bomb", input);
+        // The conversation names cards by their ids in this question, with the changes proposed and whether the player made them.
+        Assert.Contains($"Player: Why is [[{Dimir.IdOf(input, "Murder")}]] here?", input);
+        Assert.Contains($"Changes you proposed: 1 [[{Dimir.IdOf(input, "Terror")}]] in for 1 [[{Dimir.IdOf(input, "Divination")}]], not made.", input);
+        Assert.EndsWith("The player's new message, to reply to:\nSwap two Divinations for Terror.\n", input);
+
+        Assert.Equal("Done: [[Terror]] comes in for [[Divination]].", reply.Text);
+        // Terror for Divination as asked; Opt is pinned and stays, so Wurm has nothing to replace in a full deck; the lands bring nothing out.
+        var change = Assert.Single(reply.Changes);
+        Assert.Equal(("Terror", 2, 0), (change.Card.Name, change.Copies, change.Craft));
+        Assert.Equal([("Divination", 2)], change.Out.Select(o => (o.Card.Name, o.Copies)));
+        Assert.Equal(0, reply.Free);
+        Assert.Contains("Opt stays: it is pinned.", reply.Dropped);
+        Assert.Contains(reply.Dropped, d => d.StartsWith("Wurm cannot come in"));
+        Assert.Contains(reply.Dropped, d => d.StartsWith("Dismal Backwater cannot come in"));
+    }
+
+    [Fact]
+    public void AskingShowsTheNewestOfALongConversation()
+    {
+        var pool = CardPool.Build(T.Index, Dimir.Owned(T), null, Color.U | Color.B, [(T["Murder"], 4)]);
+        var conversation = Enumerable.Range(1, 40).Select(i => new ChatTurn(i % 2 == 1, $"Message {i}: " + new string('x', 1000), [])).ToList();
+        var input = DesignPrompts.ChatInput(new DeckRequest(), pool, T.Texts, null, 56, 24, false, conversation, "And now?");
+        Assert.Contains("The deck has no plan written for it.", input);
+        Assert.Contains("earlier messages are left out.", input);
+        Assert.Contains("Message 40: ", input);
+        Assert.DoesNotContain("Message 1: ", input);
+        Assert.True(input.Length < DesignPrompts.MaxConversationChars + 4_000);
+    }
+
+    [Fact]
     public void NamedCardsPassTheChecksOnNamedCards()
     {
         Assert.Equal("Bomb", NamedCards.Check(T.Index, "bomb", Format.Standard, Color.B, new WildcardBudget(0, 0, 1, 0)).Card?.Name);

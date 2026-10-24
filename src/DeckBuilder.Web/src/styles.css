@@ -2056,6 +2056,81 @@ fieldset.field > legend {
   opacity: 0.55;
 }
 
+/* Ask: the conversation about a deck. The player's words on the right; Claude's reply across, with the changes it proposes under it. */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-msg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-player {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--primary-soft);
+  white-space: pre-wrap;
+}
+
+.chat-claude {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px 14px 14px 4px;
+}
+
+.chat-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.chat-text {
+  white-space: pre-wrap;
+}
+
+.chat-changes {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* On its own line under the text when both do not fit, still on the right. */
+.chat-new {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.chat-example {
+  height: auto;
+  min-height: 26px;
+  padding: 3px 10px;
+  white-space: normal;
+  text-align: left;
+}
+
+.chat-input {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.chat-input .textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 40vh;
+}
+
 /* Decks page: the user's decks */
 .saved-deck {
   display: flex;

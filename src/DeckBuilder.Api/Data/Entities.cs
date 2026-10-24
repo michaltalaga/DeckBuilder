@@ -49,11 +49,11 @@ public class CollectionCard
     public string? PrintingId { get; set; }
 }
 
-/// <summary>An answer Claude wrote (a guide, a deck, suggestions, deck ideas), stored by the hash of everything it was written from, and shared by every user.</summary>
+/// <summary>An answer Claude wrote (a guide, a deck, suggestions, deck ideas, a reply about a deck), stored by the hash of everything it was written from, and shared by every user.</summary>
 public class AiAnswer
 {
     public string Key { get; set; } = "";
-    /// <summary>"guide", "build", "suggest" or "ideas".</summary>
+    /// <summary>"guide", "build", "suggest", "ideas" or "chat".</summary>
     public string Kind { get; set; } = "";
     /// <summary>The user it was written for (the daily limit counts these); null when written without sign-in.</summary>
     public Guid? UserId { get; set; }
@@ -79,6 +79,15 @@ public class CustomDeck
     /// <summary>Claude's plan: name, pace, how it wins, its engine, land count and a note per card (DeckPlanDto); null until one is written.</summary>
     public string? PlanJson { get; set; }
     public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>The conversation about a deck the user keeps (Ask): its messages (JSON of ChatMessageDto, oldest first), deleted with the deck.</summary>
+public class DeckChat
+{
+    public Guid DeckId { get; set; }
+    public CustomDeck Deck { get; set; } = null!;
+    public string MessagesJson { get; set; } = "[]";
     public DateTime UpdatedAt { get; set; }
 }
 

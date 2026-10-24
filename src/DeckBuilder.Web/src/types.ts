@@ -420,6 +420,57 @@ export interface GuideResponse {
   error?: string | null;
 }
 
+/**
+ * A message of a conversation about a deck (Ask), as kept with the deck; texts refer to cards as [[Card Name]]. Claude's carries the
+ * changes it proposed, checked against `deck` (the deck's cards then), and the ones the player made, by index in the order made. A
+ * player's message waiting for its reply carries the deck it asks about and the job writing the reply.
+ */
+export interface ChatMessageDto {
+  role: 'player' | 'claude';
+  text: string;
+  at: string;
+  changes?: ChangeDto[] | null;
+  /** Slots the deck had free. */
+  free?: number;
+  /** Changes the checks refused, with why. */
+  dropped?: string[] | null;
+  deck?: DeckCardDto[] | null;
+  applied?: number[] | null;
+  job?: string | null;
+}
+
+export interface DeckChatDto {
+  messages: ChatMessageDto[];
+}
+
+/** Ask: the player's message about a deck with the conversation so far; the deck as for Suggest. */
+export interface DeckChatRequest extends DeckSource {
+  format?: string | null;
+  lang?: string | null;
+  colors?: string | null;
+  cards: DeckCardDto[];
+  pinned?: string[] | null;
+  plan?: DeckPlanDto | null;
+  conversation?: ChatMessageDto[] | null;
+  message: string;
+}
+
+/** Claude's reply: its text and the changes it proposes, every one checked; none is made. */
+export interface ChatReplyDto {
+  text: string;
+  changes: ChangeDto[];
+  free: number;
+  dropped: string[];
+  createdAt: string;
+}
+
+export interface ChatResponse {
+  status: AiStatus;
+  reply?: ChatReplyDto | null;
+  jobId?: string | null;
+  error?: string | null;
+}
+
 export interface AiJobDto {
   status: 'running' | 'done' | 'failed';
   kind: string;
@@ -427,6 +478,7 @@ export interface AiJobDto {
   design?: DesignDto | null;
   changes?: ChangesDto | null;
   ideas?: IdeasDto | null;
+  chat?: ChatReplyDto | null;
   error?: string | null;
 }
 

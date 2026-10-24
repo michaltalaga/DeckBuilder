@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { readTheme, type Theme } from './theme';
-import type { AnalyzeResponse, CollectionSummary, CustomDeckDto, DeckDto, IdeasDto, StatusDto, UserInfo } from './types';
+import type { AiStatus, AnalyzeResponse, ChatMessageDto, CollectionSummary, CustomDeckDto, DeckDto, IdeasDto, StatusDto, UserInfo } from './types';
 
 export type Lang = 'en' | 'pl';
 
@@ -18,6 +18,17 @@ export type Source =
 
 /** Which collections the decks are built from: every collection or a chosen subset. */
 export type Scope = 'all' | string[];
+
+/**
+ * The conversation about a deck (Ask) and the reply to its last message: being written ('running'), why it was not ('failed' with the
+ * error, 'limit', …), or none expected ('idle'). Not loaded when it could not be read (the error says why): nothing is sent then.
+ */
+export interface Chat {
+  messages: ChatMessageDto[];
+  status: AiStatus | 'idle' | 'error';
+  error: string | null;
+  loaded: boolean;
+}
 
 /** A Claude question in progress that the Decks page shows: a build of a request, or the deck ideas. */
 export interface Pending {
@@ -51,6 +62,8 @@ export interface AppState {
   custom: Record<string, CustomDeckDto> | null;
   /** Those decks as the server shows them against the current source, by id. */
   customDecks: Record<string, DeckDto>;
+  /** The conversations about those decks loaded so far, by deck id: kept where the deck is. */
+  chats: Record<string, Chat>;
   /** A deck Claude is building now. */
   designing: Pending | null;
   designError: string | null;
@@ -80,6 +93,7 @@ const initial: AppState = {
   importErrorDetail: null,
   custom: null,
   customDecks: {},
+  chats: {},
   designing: null,
   designError: null,
   ideas: null,

@@ -1,4 +1,4 @@
-import type { ChangeDto, DeckCardDto, DeckPlanDto } from './types';
+import type { ChangeDto, ChatMessageDto, DeckCardDto, DeckPlanDto } from './types';
 
 // Decks the player keeps: their colors, and the changes Claude suggests made one at a time.
 
@@ -72,4 +72,37 @@ export function applyChange(cards: DeckCardDto[], change: ChangeDto, isLand: (na
 export function planAfter(suggested: DeckPlanDto, cards: DeckCardDto[]): DeckPlanDto {
   const names = new Set(cards.map((c) => c.name));
   return { ...suggested, notes: suggested.notes.filter((n) => names.has(n.name)) };
+}
+
+/**
+ * The plan to keep with a deck after a change proposed in a conversation: the deck's own plan, with the card brought in noted (its roles
+ * and why) and notes on the cards the deck now plays only. A deck without a plan keeps none: the conversation writes no plan.
+ */
+export function planWithChange(plan: DeckPlanDto | null | undefined, change: ChangeDto, cards: DeckCardDto[]): DeckPlanDto | null {
+  if (!plan) return null;
+  const note = { name: change.card.name, roles: change.roles, why: change.why };
+  return planAfter({ ...plan, notes: [...plan.notes.filter((n) => n.name !== note.name), note] }, cards);
+}
+
+/** Whether two lists hold the same copies of the same cards, in any order. */
+export function sameCards(a: DeckCardDto[], b: DeckCardDto[]): boolean {
+  const count = (cards: DeckCardDto[]) => {
+    const map = new Map<string, number>();
+    for (const c of cards) if (c.copies > 0) map.set(c.name, (map.get(c.name) ?? 0) + c.copies);
+    return map;
+  };
+  const x = count(a);
+  const y = count(b);
+  return x.size === y.size && [...x].every(([name, n]) => y.get(name) === n);
+}
+
+/**
+ * Whether the changes of one of Claude's replies still fit the deck: they were checked against the deck as it was then, so the deck must
+ * be that one, with only the reply's own changes made since.
+ */
+export function changesFit(message: ChatMessageDto, cards: DeckCardDto[]): boolean {
+  if (!message.deck || !message.changes?.length) return false;
+  let expected = message.deck;
+  for (const i of message.applied ?? []) if (message.changes[i]) expected = applyChange(expected, message.changes[i], () => false);
+  return sameCards(expected, cards);
 }

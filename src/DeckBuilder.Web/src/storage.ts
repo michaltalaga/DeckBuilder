@@ -14,6 +14,11 @@ export const keys = {
   decks: 'decks.device',
 } as const;
 
+/** The conversation about a deck kept on this device (Ask). */
+export function chatKey(deckId: string): string {
+  return `decks.chat.${deckId}`;
+}
+
 export async function getString(key: string): Promise<string | null> {
   try {
     const value = await get<string>(key);

@@ -254,10 +254,15 @@ public sealed class IndexHost : IHostedService
         public override void WriteLine(string? value) => logger.LogInformation("{Line}", value);
     }
 
+    /// <summary>Index:Path when it is set, and nothing else; otherwise App_Data/index, then the folders of hand-built indexes.</summary>
     private IEnumerable<string> Candidates()
     {
         var configured = _configuration["Index:Path"];
-        if (!string.IsNullOrWhiteSpace(configured)) yield return Path.GetFullPath(configured, _environment.ContentRootPath);
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            yield return Path.GetFullPath(configured, _environment.ContentRootPath);
+            yield break;
+        }
         yield return Path.Combine(_environment.ContentRootPath, "App_Data", "index");
         yield return Path.GetFullPath(Path.Combine(_environment.ContentRootPath, "..", "..", "artifacts", "data"));
         yield return Path.GetFullPath(Path.Combine(_environment.ContentRootPath, "..", "DeckBuilder.Web", "wwwroot", "data"));

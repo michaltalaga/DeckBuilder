@@ -162,8 +162,8 @@ cd src/DeckBuilder.Web && npm test
 ```
 
 In Visual Studio open `DeckBuilder.slnx`, set `DeckBuilder.Api` as the startup project and press
-Ctrl+F5 with the `http` profile. The API looks for the index in `Index:Path`, then `App_Data/index`,
-then `artifacts/data` at the repository root (the CLI's default output). When it finds none it builds one into
+Ctrl+F5 with the `http` profile. The API reads the index from `Index:Path` when it is set, and only from there;
+otherwise from `App_Data/index`, then `artifacts/data` at the repository root (the CLI's default output). When it finds none it builds one into
 `Index:Path`, else `App_Data/index` (`Index:Build=false` turns that off; `Index:BulkFile` builds from a Scryfall
 default-cards file on disk instead of downloading). For newer card data, delete the index folder and restart, or
 run `data build`. If you run the `https` profile, make sure the development certificate Kestrel serves is

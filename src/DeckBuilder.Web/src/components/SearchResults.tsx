@@ -1,4 +1,5 @@
 import { useT } from '../i18n';
+import { isBasicLand } from '../owned';
 import { usePref } from '../prefs';
 import type { CardHit } from '../types';
 import { cardTap, normalImage } from './CardPreview';
@@ -19,6 +20,7 @@ export default function SearchResults({
   onAdd,
   addLabel,
   have,
+  owned,
   onMore,
 }: {
   hits: CardHit[];
@@ -29,11 +31,15 @@ export default function SearchResults({
   addLabel: string;
   /** Copies of the card the player already has here, shown next to it. */
   have?: (hit: CardHit) => number | undefined;
+  /** Copies of the card the player owns, when known for every card; otherwise the ones a search of their own cards gives. */
+  owned?: (hit: CardHit) => number;
   /** Loads the next page of hits. */
   onMore: () => void;
 }) {
   const t = useT();
   const [view, setView] = usePref('search.view', views, 'list');
+  /** Copies owned, null when not known; basic lands have none to own. */
+  const ownedOf = (hit: CardHit): number | null => (isBasicLand(hit.typeLine) ? null : (owned?.(hit) ?? hit.owned ?? null));
 
   return (
     <div className="results">
@@ -54,6 +60,7 @@ export default function SearchResults({
         <div className="hit-list">
           {hits.map((hit) => {
             const copies = have?.(hit);
+            const own = ownedOf(hit);
             return (
               <div key={hit.name} className="card-row static" {...cardTap(hit.name, normalImage(hit.image))}>
                 {hit.image ? <img className="card-thumb" src={hit.image} alt="" loading="lazy" decoding="async" crossOrigin="anonymous" /> : <span className="card-thumb placeholder" />}
@@ -62,7 +69,7 @@ export default function SearchResults({
                     {hit.name} <ManaCost cost={hit.manaCost} />
                   </span>
                   <span className="card-sub">{hit.typeLine}</span>
-                  {hit.owned ? <span className="card-sub">{t('search.owned.copies', hit.owned)}</span> : null}
+                  {own !== null && (own > 0 ? <span className="card-have">{t('search.owned.copies', own)}</span> : <span className="card-sub">{t('owned.none')}</span>)}
                 </span>
                 {copies ? <span className="card-copies">×{copies}</span> : null}
                 <button type="button" className="btn btn-filled btn-small" onClick={() => onAdd(hit)} aria-label={t('qty.more', hit.name)}>
@@ -77,6 +84,7 @@ export default function SearchResults({
         <div className="card-grid">
           {hits.map((hit) => {
             const copies = have?.(hit);
+            const own = ownedOf(hit);
             const art = normalImage(hit.image);
             return (
               <div key={hit.name} className="hit-tile" {...cardTap(hit.name, art)}>
@@ -87,7 +95,8 @@ export default function SearchResults({
                     {hit.name}
                   </span>
                 )}
-                {(copies || hit.owned) && <span className="qty-badge">×{copies ?? hit.owned}</span>}
+                {copies ? <span className="qty-badge">×{copies}</span> : null}
+                {own ? <span className="owned-badge">{t('search.owned.copies', own)}</span> : null}
                 <button type="button" className="hit-tile-add" onClick={() => onAdd(hit)} aria-label={t('qty.more', hit.name)}>
                   <Icon name="plus" size={16} />
                   {addLabel}

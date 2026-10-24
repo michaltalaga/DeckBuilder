@@ -1464,6 +1464,66 @@ section > .group-head {
   color: var(--success);
 }
 
+/* The copies of a card the player owns against the copies the deck plays (OwnedNote): too few or none stand out. */
+.owned {
+  align-self: flex-start;
+  max-width: 100%;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.owned-short,
+.owned-none {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.owned-short {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.owned-none {
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+.dialog-copies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 4px;
+}
+
+.dialog-copies .owned {
+  align-self: center;
+  margin-top: 0;
+}
+
+/* Copies owned of a search hit shown as a card image. */
+.owned-badge {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  max-width: calc(100% - 52px);
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: var(--success);
+  color: #0f1017;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .add-hint {
   padding: 8px 2px;
 }

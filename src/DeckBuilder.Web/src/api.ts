@@ -11,7 +11,9 @@ import type {
   CollectionSummary,
   CompleteDeckRequest,
   CustomDeckDto,
+  DeckCardDto,
   DeckDto,
+  DeckSource,
   DesignResponse,
   FindCardsResult,
   GuideRequest,
@@ -131,6 +133,11 @@ export async function aiJob(id: string): Promise<AiJobDto | null> {
 /** A deck list as the app shows it, with owned copies from the source; `lands` fills it with a mana base first. */
 export function completeDeck(request: CompleteDeckRequest): Promise<DeckDto> {
   return send<DeckDto>('POST', '/api/decks/complete', request);
+}
+
+/** Every card of the source with the copies the player has, counted as completeDeck counts them. */
+export function ownedCopies(source: DeckSource): Promise<DeckCardDto[]> {
+  return send<DeckCardDto[]>('POST', '/api/decks/owned', source);
 }
 
 /** Reads a pasted deck list (MTG Arena, Moxfield, Archidekt) without keeping it; throws ApiError 422 'empty' or 'no-cards'. */

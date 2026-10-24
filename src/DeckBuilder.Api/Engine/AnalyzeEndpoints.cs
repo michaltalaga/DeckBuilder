@@ -30,6 +30,22 @@ public static class AnalyzeEndpoints
             return Results.Json(DeckMapper.ToResponse(version, lang, parsed, Match(host, parsed)), ContractsJsonContext.Default.AnalyzeResponse);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
+        // Every card of the source with the copies the player has, by name: the deck page's search shows them next to any card, counted
+        // as the deck's own rows count them. A source that holds no cards owns none.
+        app.MapPost("/api/decks/owned", async (AnalyzeRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, CancellationToken ct) =>
+        {
+            if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
+            var (parsed, error) = await SourceAsync(request.Text, request.Provider, request.CollectionIds, user, collections, ct);
+            if (error is not null || parsed is null) return error ?? Results.Problem(statusCode: StatusCodes.Status400BadRequest);
+            var owned = parsed.Error is null ? Match(host, parsed).Cards : [];
+            var cards = owned
+                .GroupBy(o => o.Card.Name, StringComparer.Ordinal)
+                .Select(g => new DeckCardDto(g.Key, g.Sum(o => o.Quantity)))
+                .OrderBy(c => c.Name, StringComparer.Ordinal)
+                .ToList();
+            return Results.Json(cards, ContractsJsonContext.Default.IReadOnlyListDeckCardDto);
+        }).AddEndpointFilter<RequireXhrHeaderFilter>();
+
         return app;
     }
 

@@ -9,8 +9,9 @@ export type DeckColor = (typeof deckColors)[number];
 export const basicLands = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes'];
 
 /** Whether a type line is a basic land's ("Basic Land — Plains", "Basic Snow Land — Island"): a deck may play any number of it. */
-export function isBasicLand(typeLine: string): boolean {
-  return /\bBasic\b/.test(typeLine) && /\bLand\b/.test(typeLine);
+export function isBasicLand(typeLine: string | null | undefined): boolean {
+  const supertypes = (typeLine ?? '').split('//')[0].split('—')[0];
+  return /\bBasic\b/.test(supertypes) && /\bLand\b/.test(supertypes);
 }
 
 /** Copies of a card a deck may play: 4, or of a basic land as many as a deck holds. */

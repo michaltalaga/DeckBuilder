@@ -12,6 +12,7 @@ import GuidePanel from '../components/GuidePanel';
 import { Icon } from '../components/Icons';
 import ManaCost from '../components/ManaCost';
 import ManaCurveChart from '../components/ManaCurveChart';
+import OwnedNote, { OwnedHint } from '../components/OwnedNote';
 import PlanPanel from '../components/PlanPanel';
 import QuantityStepper from '../components/QuantityStepper';
 import SuggestPanel from '../components/SuggestPanel';
@@ -128,6 +129,17 @@ export default function CustomDeckPage() {
     void save({ pinned: pinned.has(cardName) ? custom!.pinned.filter((p) => p !== cardName) : [...custom!.pinned, cardName] });
   }
 
+  // The dialog of a card the deck plays shows the deck's copies of it; on the Cards tab a spell's copies change there as on its row.
+  const openCopies = open && tab !== 'suggest' ? chosen.find((c) => c.name === open.name)?.copies : undefined;
+  const openEditable = tab === 'cards' && open !== null && openCopies !== undefined;
+
+  function setOpenCopies(copies: number) {
+    if (!open) return;
+    setCopies(open.name, copies);
+    // Out of the deck, the card has no copies left to change.
+    if (copies <= 0) setOpen(null);
+  }
+
   function toggleColor(color: DeckColor) {
     const picked = custom!.colors.includes(color) ? custom!.colors.replace(color, '') : custom!.colors + color;
     void save({ colors: deckColors.filter((c) => picked.includes(c)).join('') });
@@ -180,6 +192,7 @@ export default function CustomDeckPage() {
               {c.name} {e && <ManaCost cost={e.manaCost} />}
             </span>
             <span className="card-sub">{noteOf(t, e) || (land ? e?.typeLine : '')}</span>
+            {e && <OwnedNote copies={c.copies} owned={e.owned} typeLine={e.typeLine} />}
           </span>
         </button>
         <button
@@ -277,6 +290,7 @@ export default function CustomDeckPage() {
           <Paper>
             <AddCardBox onAdd={add} placeholder={t('build.search')} have={(hit) => chosen.find((c) => c.name === hit.name)?.copies} format={custom.format ?? s.format} />
             {chosen.length === 0 && <p className="muted small mt-2">{t('build.empty')}</p>}
+            <OwnedHint />
             <div className="row gap-2 mt-2">
               <button type="button" className="btn btn-text btn-small" onClick={() => setTextMode(true)}>
                 <Icon name="edit" size={16} />
@@ -398,7 +412,7 @@ export default function CustomDeckPage() {
         onImported={() => setTextMode(false)}
       />
 
-      <CardDialog entry={open} onClose={() => setOpen(null)} />
+      <CardDialog entry={open} onClose={() => setOpen(null)} copies={openCopies} onCopies={openEditable ? setOpenCopies : undefined} />
     </>
   );
 }

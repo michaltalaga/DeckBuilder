@@ -1,11 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { isBasicLand } from '../decks';
+import { copyLimit, isBasicLand } from '../decks';
 import { useT } from '../i18n';
 import type { EntryDto } from '../types';
 import { Icon } from './Icons';
 import ManaCost from './ManaCost';
+import OwnedNote from './OwnedNote';
+import QuantityStepper from './QuantityStepper';
 
-export default function CardDialog({ entry, onClose }: { entry: EntryDto | null; onClose: () => void }) {
+/**
+ * A card at full size with its copies and the copies the player owns. `copies` are the deck's own copies when it plays the card;
+ * with `onCopies` they are changed here as on the card's row.
+ */
+export default function CardDialog({
+  entry,
+  onClose,
+  copies,
+  onCopies,
+}: {
+  entry: EntryDto | null;
+  onClose: () => void;
+  copies?: number;
+  onCopies?: (copies: number) => void;
+}) {
   const t = useT();
   const ref = useRef<HTMLDialogElement>(null);
   const [back, setBack] = useState(false);
@@ -53,9 +69,18 @@ export default function CardDialog({ entry, onClose }: { entry: EntryDto | null;
             )}
             {entry.typeLine}
           </p>
-          <p className="muted small">
-            ×{entry.copies} ({isBasicLand(entry.typeLine) ? t('card.basic') : `${entry.owned} ${t('card.owned')}`})
-          </p>
+          <div className="dialog-copies">
+            {onCopies && copies !== undefined ? (
+              <QuantityStepper value={copies} min={0} max={copyLimit(isBasicLand(entry.typeLine))} name={entry.name} onChange={onCopies} />
+            ) : (
+              <span className="muted small">×{entry.copies}</span>
+            )}
+            {isBasicLand(entry.typeLine) ? (
+              <span className="muted small">{t('card.basic')}</span>
+            ) : (
+              <OwnedNote copies={copies ?? entry.copies} owned={entry.owned} typeLine={entry.typeLine} />
+            )}
+          </div>
           {entry.roles.length > 0 && (
             <div className="wrap gap-1 mt-3">
               {entry.roles.map((r) => (

@@ -448,6 +448,9 @@ export async function ensureCustomDeck(id: string): Promise<DeckDto | null> {
   try {
     // No mana base of its own: a deck holds the cards the player keeps, lands included.
     const deck = await api.completeDeck({ ...deckSource(s.source), format: custom.format ?? s.format, lang: s.lang, colors: custom.colors, cards: custom.cards, lands: false, plan: custom.plan ?? null });
+    // The cards in scope changed meanwhile (on a reload the collection loads while this was asked): ask again, so the copies owned
+    // are those of the cards now in scope.
+    if (getState().source !== s.source) return await ensureCustomDeck(id);
     // A newer version of the deck may have been saved meanwhile: keep this one only if it is still current.
     if (getState().custom?.[id]?.updatedAt === custom.updatedAt) setState({ customDecks: { ...getState().customDecks, [id]: deck } });
     return deck;

@@ -4,15 +4,20 @@ import { usePref } from '../prefs';
 import { useAppState } from '../store';
 import type { CardHit } from '../types';
 import { useCardSearch } from '../useCardSearch';
+import { useOwnedCopies } from '../useOwnedCopies';
 import { Icon } from './Icons';
 import SearchResults from './SearchResults';
 
 const owning = ['on', 'off'] as const;
 
-/** Search cards by name, type or text — every card or only the player's own — and add them one copy at a time. */
+/**
+ * Search cards by name, type or text — every card or only the player's own — and add them one copy at a time. Every hit shows the
+ * copies the player owns once their cards are known.
+ */
 export default function AddCardBox({ onAdd, placeholder, have, format }: { onAdd: (card: CardHit) => void; placeholder: string; have?: (card: CardHit) => number | undefined; format?: string | null }) {
   const s = useAppState();
   const t = useT();
+  const ownedCopies = useOwnedCopies();
   const [query, setQuery] = useState('');
   const [mine, setMine] = usePref('search.owned', owning, 'on');
 
@@ -60,7 +65,7 @@ export default function AddCardBox({ onAdd, placeholder, have, format }: { onAdd
         </p>
       )}
       {search.total > 0 && (
-        <SearchResults hits={search.hits} total={search.total} busy={search.busy} onAdd={onAdd} addLabel={t('build.add')} have={have} onMore={search.more} />
+        <SearchResults hits={search.hits} total={search.total} busy={search.busy} onAdd={onAdd} addLabel={t('build.add')} have={have} owned={ownedCopies ? (hit) => ownedCopies.get(hit.name) ?? 0 : undefined} onMore={search.more} />
       )}
     </div>
   );

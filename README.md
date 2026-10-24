@@ -103,7 +103,7 @@ other deck builder.
   in your words what should change. Searching offers a page of 100 hits at a time as rows or card images,
   every card or only the ones you own (with the copies you have), and only cards the deck's format allows.
   Lands are never added behind your back: "Add a mana base" fills them in as your own cards, and you edit
-  them like any other card.
+  them, basic lands too (any number of copies), like any other card.
 - **Decks as text**: "Import a deck" takes a list pasted from MTG Arena's Export deck (or Moxfield, Archidekt): `4 Opt (FDN) 512`
   lines, looked up like a collection import, the sideboard left out and the name from Arena's About block kept; nothing is pinned.
   "Edit as text" on a deck shows it the same way, to copy out or change: saving makes the lines the deck (name, colors, format,
@@ -213,7 +213,7 @@ executable; `--trace <folder>` writes every question and answer; `--lang pl` wri
 | `POST /api/decks/ideas` | Source plus `format?`, `colors?` → six to ten deck ideas, each with the request that builds it, or a job id |
 | `POST /api/decks/guide` | `cards`, `plan?`, `format?`, `lang` → the guide (cached, or a job id); `cachedOnly` only looks, `refresh` writes it again |
 | `GET /api/ai/jobs/{id}` | A Claude job: running, done (with its deck, changes, ideas or guide) or failed |
-| `POST /api/decks/complete` | Source plus `colors`, `cards` and `plan?` → the deck with owned copies, curve, sources and checks; a mana base fills it first unless `lands: false` |
+| `POST /api/decks/complete` | Source plus `colors`, `cards` and `plan?` → the deck with owned copies, curve, sources and checks, its lands (basics too) listed like any card; with `lands: true` a mana base is added to its lands first |
 | `POST /api/decks/parse` | A pasted deck list → its cards, the sideboard left out and the lines that matched no card |
 | `GET/POST /api/custom-decks`, `PUT/DELETE /api/custom-decks/{id}` | The user's decks: name, colors, format, cards, pinned cards, plan |
 | `GET /api/arena/collection` | The collection of MTG Arena running on the API's machine as compact Arena JSON; otherwise 422 `arena-not-running`, `arena-not-ready`, `arena-unsupported` or `arena-unreadable` |

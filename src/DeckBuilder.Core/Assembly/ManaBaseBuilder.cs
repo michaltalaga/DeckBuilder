@@ -32,13 +32,17 @@ public static class ManaBaseBuilder
     /// demanding spell wants (<see cref="WantedSources"/>), from the colors with the most to spare. Any number of colors.
     /// </summary>
     /// <param name="lands">Nonbasic lands the deck may play and how many copies of each (owned, at most 4).</param>
-    /// <param name="tappedInDeck">Copies of lands entering tapped the deck plays already: they count toward the cap.</param>
+    /// <param name="inDeck">
+    /// Lands the deck plays already (the player's, or the ones Claude picked): they count toward the cap on lands entering tapped and
+    /// toward the sources of each color, so the basics added go to the colors still short.
+    /// </param>
     /// <param name="produces">The colors a land gives the deck (its mana, and the basics it fetches); its listed mana when null.</param>
     public static ManaBase Build(Color colors, IReadOnlyList<(Card Card, int Copies)> spells, IEnumerable<(Card Card, int Copies)> lands, int landCount,
-        Func<Card, bool> entersTapped, int tappedInDeck = 0, Func<Card, Color>? produces = null, ManaSettings? settings = null)
+        Func<Card, bool> entersTapped, IReadOnlyList<(Card Card, int Copies)>? inDeck = null, Func<Card, Color>? produces = null, ManaSettings? settings = null)
     {
         settings ??= ManaSettings.Default;
         produces ??= card => card.Produced;
+        var played = (inDeck ?? []).Where(x => x.Card.IsLand && x.Copies > 0).ToList();
         var colorCount = Colors.Count(colors);
         var scored = new List<(Card Card, int Copies, double Score, bool Tapped)>();
         foreach (var (card, copies) in lands)
@@ -51,7 +55,7 @@ public static class ManaBaseBuilder
         }
 
         // Tapped duals beat basics on colors but slow the deck down: past the cap, basics take the slot.
-        var tappedCopies = tappedInDeck;
+        var tappedCopies = played.Where(x => entersTapped(x.Card)).Sum(x => x.Copies);
         var nonbasics = new List<(Card Card, int Copies)>();
         var nonbasicCopies = 0;
         var limit = Math.Max(0, landCount - settings.NonbasicReserve);
@@ -98,7 +102,7 @@ public static class ManaBaseBuilder
 
         // Targets: the sources each color's most demanding spell wants, and a few for any color the spells use at all. A color short of its
         // target takes a basic from the color with the most to spare, as long as that leaves them two or more apart; past what the lands
-        // can do, the shortfall is shared rather than left to one color.
+        // can do, the shortfall is shared rather than left to one color. The lands the deck plays already count as sources.
         var want = new int[deckColors.Length];
         var have = new int[deckColors.Length];
         for (var k = 0; k < deckColors.Length; k++)
@@ -107,7 +111,7 @@ public static class ManaBaseBuilder
             if (pips[i] > 0) want[k] = settings.MinSourcesPerColor;
             foreach (var (card, _) in spells)
                 if (card.Cost.MonoPips[i] > 0) want[k] = Math.Max(want[k], WantedSources(card.Cost.MonoPips[i], CurveMv(card)));
-            have[k] = counts[k] + nonbasics.Where(x => (produces(x.Card) & deckColors[k]) != 0).Sum(x => x.Copies);
+            have[k] = counts[k] + nonbasics.Concat(played).Where(x => (produces(x.Card) & deckColors[k]) != 0).Sum(x => x.Copies);
         }
         for (var moves = 0; moves < 5 * Math.Max(1, basicsTotal); moves++)
         {

@@ -96,7 +96,8 @@ public static class CollectionEndpoints
         });
 
         // Cards of the index by name, type line and rules text, for the add-by-hand searches. Public: the index is public data.
-        // owned=true searches only the signed-in user's own cards and says how many copies they have of each.
+        // owned=true searches only the signed-in user's own cards and says how many copies they have of each; basic lands are free, so
+        // it finds them too.
         app.MapGet("/api/cards/search", async (string? q, int? limit, int? offset, bool? owned, string? format, ClaimsPrincipal user, CollectionsService collections, IndexHost host, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
@@ -110,12 +111,12 @@ public static class CollectionEndpoints
             // Only the player's own cards, only the ones a format allows, or both.
             var legal = AnalyzeEndpoints.ParseFormat(format);
             Func<Card, bool>? keep = null;
-            if (mine is not null && legal is { } both) keep = c => mine.ContainsKey(c.Name) && c.IsLegal(both);
-            else if (mine is not null) keep = c => mine.ContainsKey(c.Name);
+            if (mine is not null && legal is { } both) keep = c => (c.IsBasicLand || mine.ContainsKey(c.Name)) && c.IsLegal(both);
+            else if (mine is not null) keep = c => c.IsBasicLand || mine.ContainsKey(c.Name);
             else if (legal is { } only) keep = c => c.IsLegal(only);
             var page = await host.SearchCardsAsync(q ?? "", Math.Clamp(limit ?? 10, 1, MaxSearchResults), Math.Max(0, offset ?? 0), keep);
             var cards = page.Cards
-                .Select(c => new CardHitDto(c.Name, c.ManaCostText, c.TypeLine, CardImages.UrlFor(c.CanonicalPrintingId), mine?.GetValueOrDefault(c.Name)))
+                .Select(c => new CardHitDto(c.Name, c.ManaCostText, c.TypeLine, CardImages.UrlFor(c.CanonicalPrintingId), mine is not null && mine.TryGetValue(c.Name, out var n) ? n : null))
                 .ToList();
             return Results.Json(new CardSearchResult(cards, page.Total), ContractsJsonContext.Default.CardSearchResult);
         });

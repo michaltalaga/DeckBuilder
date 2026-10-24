@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { applyChange, colorCode, planAfter } from './decks';
-import type { ChangeDto, DeckCardDto, DeckPlanDto } from './types';
+import { addCopy, applyChange, colorCode, copyLimit, isBasicLand, planAfter, withCopies, withLands } from './decks';
+import { deckList } from './deckTools';
+import type { ChangeDto, DeckCardDto, DeckDto, DeckPlanDto, EntryDto } from './types';
 
 const lands = new Set(['Swamp', 'Island', 'Dismal Backwater']);
 const isLand = (name: string) => lands.has(name);
@@ -48,5 +49,48 @@ describe('applying a change', () => {
   it('orders colors as WUBRG', () => {
     expect(colorCode(['G', 'W', 'B', 'x', 'W'])).toBe('WBG');
     expect(colorCode('')).toBe('');
+  });
+});
+
+describe('basic lands are cards of the deck like any other', () => {
+  it('knows a basic land by its type line', () => {
+    expect(['Basic Land — Plains', 'Basic Snow Land — Island', 'Basic Land'].every(isBasicLand)).toBe(true);
+    expect(['Land — Gate', 'Legendary Land', 'Creature — Human Wizard', 'Instant'].some(isBasicLand)).toBe(false);
+  });
+
+  it('adds copies one at a time: up to 4 of a card, any number of a basic land', () => {
+    expect(copyLimit(false)).toBe(4);
+    expect(addCopy(deck, 'Opt', false).find((c) => c.name === 'Opt')?.copies).toBe(4);
+    expect(addCopy(deck, 'Swamp', true).find((c) => c.name === 'Swamp')?.copies).toBe(11);
+    expect(addCopy(deck, 'Island', true)).toEqual([...deck, { name: 'Island', copies: 1 }]);
+    // Five copies kept from a pasted list are not cut by one more tap.
+    expect(addCopy([{ name: 'Opt', copies: 5 }], 'Opt', false)).toEqual([{ name: 'Opt', copies: 5 }]);
+    let many = deck;
+    for (let i = 0; i < 100; i++) many = addCopy(many, 'Swamp', true);
+    expect(many.find((c) => c.name === 'Swamp')?.copies).toBe(copyLimit(true));
+  });
+
+  it('sets the copies of a basic land like any card, and none takes it out', () => {
+    expect(withCopies(deck, 'Swamp', 17).map((c) => `${c.copies} ${c.name}`)).toEqual(['4 Murder', '4 Opt', '2 Dismal Backwater', '17 Swamp']);
+    expect(withCopies(deck, 'Swamp', 0).map((c) => c.name)).toEqual(['Murder', 'Opt', 'Dismal Backwater']);
+  });
+
+  it('adds a mana base to the lands the player set, never taking copies away', () => {
+    const proposed = [
+      { name: 'Dismal Backwater', copies: 4 },
+      { name: 'Swamp', copies: 8 },
+      { name: 'Island', copies: 8 },
+    ];
+    expect(withLands(deck, proposed).map((c) => `${c.copies} ${c.name}`)).toEqual(['4 Murder', '4 Opt', '4 Dismal Backwater', '10 Swamp', '8 Island']);
+  });
+
+  it('lists the deck with its basics among the lands', () => {
+    const entry = (name: string, copies: number, typeLine: string): EntryDto => ({ name, copies, owned: copies, manaCost: '', typeLine, roles: [], why: '' });
+    const shown = {
+      creatures: [entry('Cave Bat', 4, 'Creature — Bat')],
+      spells: [entry('Murder', 4, 'Instant')],
+      lands: [entry('Dismal Backwater', 2, 'Land'), entry('Swamp', 12, 'Basic Land — Swamp')],
+    } as DeckDto;
+    expect(deckList(shown).map((c) => `${c.copies} ${c.name}`)).toEqual(['4 Cave Bat', '4 Murder', '2 Dismal Backwater', '12 Swamp']);
   });
 });

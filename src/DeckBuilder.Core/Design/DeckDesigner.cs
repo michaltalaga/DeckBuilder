@@ -208,8 +208,8 @@ public sealed class DeckDesigner
         var used = spells.Concat(picked).Aggregate(Color.None, (c, x) => c | x.Card.Identity);
         var colors = (allowed & used) != Color.None ? allowed & used : allowed;
         var ownedLands = pool.Cards.Where(c => c.Card.IsLand && picked.All(p => p.Card.Id != c.Card.Id)).Select(c => (c.Card, Math.Min(c.Owned, c.Limit)));
-        var mana = ManaBaseBuilder.Build(colors, spells, ownedLands, Math.Max(0, lands - picked.Sum(x => x.Copies)), EntersTapped,
-            picked.Where(x => EntersTapped(x.Card)).Sum(x => x.Copies), _lists.Produces, DeckLists.ManaFor(answer.Pace));
+        var mana = ManaBaseBuilder.Build(colors, spells, ownedLands, Math.Max(0, lands - picked.Sum(x => x.Copies)), EntersTapped, picked, _lists.Produces,
+            DeckLists.ManaFor(answer.Pace));
         var list = spells.Concat(picked).Concat(mana.Nonbasics).Concat(Basics(mana)).ToList();
 
         var roles = new Dictionary<int, IReadOnlyList<string>>();
@@ -444,7 +444,8 @@ public sealed class DeckLists
 
     /// <summary>
     /// The list with a mana base filling it to <paramref name="lands"/> lands (the curve's count when 0): the player's lands of its colors
-    /// that make two or more of them, then basics by colored pips. Lands already in the list stay and count toward it.
+    /// that make two or more of them, then basics by colored pips. Lands already in the list, basics too, stay as they are and count
+    /// toward the lands and the sources of each color: lands are only added.
     /// </summary>
     /// <param name="pace">The deck's pace, which caps the lands entering tapped (see <see cref="DeckChecks.Needs"/>).</param>
     public List<(Card Card, int Copies)> WithManaBase(IReadOnlyList<(Card Card, int Copies)> list, Color colors, Collection collection, Format? format, int lands = 0,
@@ -458,7 +459,7 @@ public sealed class DeckLists
         var owned = collection.Cards
             .Where(o => o.Card.IsLand && !inList.Contains(o.Card.Id) && (format is not { } f || o.Card.IsLegal(f)) && (!CardPool.ArenaOnly(_index, format) || o.Card.OnArena))
             .Select(o => (o.Card, Math.Min(4, o.Quantity)));
-        var mana = ManaBaseBuilder.Build(colors, spells, owned, open, EntersTapped, list.Where(x => x.Card.IsLand && EntersTapped(x.Card)).Sum(x => x.Copies), Produces, ManaFor(pace));
+        var mana = ManaBaseBuilder.Build(colors, spells, owned, open, EntersTapped, list.Where(x => x.Card.IsLand).ToList(), Produces, ManaFor(pace));
         var result = list.ToList();
         foreach (var (card, n) in mana.Nonbasics.Concat(Basics(mana)))
         {

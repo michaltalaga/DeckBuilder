@@ -112,11 +112,23 @@ public class ManaBaseTests
         var dual = T["Dismal Backwater"];
         var full = ManaBaseBuilder.Build(Color.U | Color.B, spells, [(dual, 4)], 24, card => card.Id == dual.Id);
         Assert.Equal(4, full.Nonbasics.Single().Copies);
-        var capped = ManaBaseBuilder.Build(Color.U | Color.B, spells, [(dual, 4)], 24, card => card.Id == dual.Id, tappedInDeck: 3);
+        var capped = ManaBaseBuilder.Build(Color.U | Color.B, spells, [(dual, 4)], 24, card => card.Id == dual.Id, inDeck: [(dual, 3)]);
         Assert.Equal(2, capped.Nonbasics.Single().Copies);
         var mono = ManaBaseBuilder.Build(Color.B, [(T["Murder"], 4)], [(dual, 4)], 24, _ => false);
         Assert.Empty(mono.Nonbasics);
         Assert.Equal(24, mono.Basics[Color.B]);
+    }
+
+    [Fact]
+    public void CountsTheLandsTheDeckPlaysAlreadyTowardItsColors()
+    {
+        // Refute and Murder want 14 sources each. Twelve open slots split 6/6 by pips; with the player's 12 Swamps in the deck, black has
+        // plenty and blue none, so every basic added is an Island.
+        List<(Card, int)> spells = [(T["Refute"], 4), (T["Murder"], 4)];
+        var even = ManaBaseBuilder.Build(Color.U | Color.B, spells, [], 12, _ => false);
+        Assert.Equal((6, 6), (even.Basics[Color.U], even.Basics[Color.B]));
+        var added = ManaBaseBuilder.Build(Color.U | Color.B, spells, [], 12, _ => false, inDeck: [(T["Swamp"], 12)]);
+        Assert.Equal((12, 0), (added.Basics[Color.U], added.Basics[Color.B]));
     }
 
     [Fact]
@@ -149,6 +161,16 @@ public class DeckCheckTests
         Assert.DoesNotContain(checks, c => c.Card == "Swamp");
         Assert.Equal("Bolt is outside the deck's colors.", DeckChecks.Describe(checks.First(c => c.Kind == CheckKind.OffColor), Language.En));
         Assert.Equal("Bolt jest poza kolorami talii.", DeckChecks.Describe(checks.First(c => c.Kind == CheckKind.OffColor), Language.Pl));
+    }
+
+    [Fact]
+    public void BasicLandsTakeAnyNumberOfCopiesAndCountAsLandsAndSources()
+    {
+        // 30 Swamps the player does not own: no limit, nothing to craft; they are the deck's lands and its black sources.
+        List<(Card, int)> list = [(T["Murder"], 4), (T["Nighthawk"], 4), (T["Swamp"], 30)];
+        Assert.DoesNotContain(Run(list, Color.B, owned: 0), c => c.Card == "Swamp");
+        var stats = DeckChecks.Stats(list, _ => []);
+        Assert.Equal((38, 30, 30), (stats.Cards, stats.Lands, stats.Sources[Colors.IndexOf(Color.B)]));
     }
 
     [Fact]
@@ -213,6 +235,23 @@ public class CardPoolTests
         var owned = Synthetic.Collection(t.Index, ("Paper Only", 4), ("On Arena", 4));
         Assert.Equal(["On Arena"], CardPool.Build(t.Index, owned, Format.Standard, null).Cards.Select(c => c.Card.Name));
         Assert.Equal(2, CardPool.Build(t.Index, owned, Format.Modern, null).Cards.Count);
+    }
+}
+
+public class DeckListsTests
+{
+    private static readonly TestIndex T = Dimir.Build();
+
+    [Fact]
+    public void AManaBaseOnlyAddsToTheLandsThePlayerSet()
+    {
+        var lists = new DeckLists(T.Index, T.Texts);
+        // The player's 12 Swamps stay as they are; the owned duals and the basics fill the deck to 24 lands, all Islands as black has plenty.
+        List<(Card, int)> deck = [(T["Refute"], 4), (T["Murder"], 4), (T["Swamp"], 12)];
+        var filled = lists.WithManaBase(deck, Color.U | Color.B, Dimir.Owned(T), Format.Standard, lands: 24);
+        Assert.Equal(["4 Refute", "4 Murder", "12 Swamp", "4 Dismal Backwater", "8 Island"], filled.Select(x => $"{x.Copies} {x.Card.Name}"));
+        // A deck with its lands already comes back as it is.
+        Assert.Equal(deck, lists.WithManaBase(deck, Color.U | Color.B, Dimir.Owned(T), Format.Standard, lands: 12));
     }
 }
 
@@ -375,7 +414,10 @@ public class DeckDesignerTests
         Assert.Contains("The deck is full: 60 cards.", claude.Questions.Single().Input);
         Assert.Equal(0, changes.Free);
         Assert.Equal(["3 Terror", "2 Dismal Backwater"], changes.Changes.Select(c => $"{c.Copies} {c.Card.Name}"));
-        Assert.Equal(60, DeckLists.Apply(full, changes.Changes).Sum(x => x.Copies));
+        var after = DeckLists.Apply(full, changes.Changes);
+        Assert.Equal(60, after.Sum(x => x.Copies));
+        // The player's basics change only by the swap that names them.
+        Assert.Equal((11, 11), (after.Single(x => x.Card.Name == "Swamp").Copies, after.Single(x => x.Card.Name == "Island").Copies));
         Assert.Contains(changes.Dropped, d => d.StartsWith("Terror cannot come in"));
     }
 

@@ -77,7 +77,7 @@ export interface WarningDto {
   text: string;
 }
 
-/** One card of a deck: its copies and the ones owned (the rest are crafted), its roles in the deck and why it is there. */
+/** One card of a deck: its copies and the ones owned (the rest are crafted; every basic land counts as owned), its roles in the deck and why it is there. */
 export interface EntryDto {
   name: string;
   copies: number;
@@ -92,12 +92,6 @@ export interface EntryDto {
   imageBack?: string | null;
   /** The wildcard crafting a copy takes on MTG Arena: common, uncommon, rare or mythic. */
   rarity?: string;
-}
-
-export interface BasicDto {
-  color: string;
-  name: string;
-  count: number;
 }
 
 export interface SourceDto {
@@ -123,8 +117,8 @@ export interface DeckDto {
   warnings: WarningDto[];
   creatures: EntryDto[];
   spells: EntryDto[];
+  /** Every land in the list's order, basics among them. */
   lands: EntryDto[];
-  basics: BasicDto[];
   curve: number[];
   sources: SourceDto[];
   export: ExportDto;

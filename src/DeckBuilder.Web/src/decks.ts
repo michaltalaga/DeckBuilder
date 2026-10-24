@@ -8,6 +8,37 @@ export type DeckColor = (typeof deckColors)[number];
 
 export const basicLands = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes'];
 
+/** Whether a type line is a basic land's ("Basic Land — Plains", "Basic Snow Land — Island"): a deck may play any number of it. */
+export function isBasicLand(typeLine: string): boolean {
+  return /\bBasic\b/.test(typeLine) && /\bLand\b/.test(typeLine);
+}
+
+/** Copies of a card a deck may play: 4, or of a basic land as many as a deck holds. */
+export function copyLimit(basic: boolean): number {
+  return basic ? 60 : 4;
+}
+
+/** The list with one more copy of the card, as far as the copies a deck may play go; a card new to the list comes last. */
+export function addCopy(cards: DeckCardDto[], name: string, basic: boolean): DeckCardDto[] {
+  if (!cards.some((c) => c.name === name)) return [...cards, { name, copies: 1 }];
+  return cards.map((c) => (c.name === name ? { ...c, copies: Math.max(c.copies, Math.min(copyLimit(basic), c.copies + 1)) } : c));
+}
+
+/** The list with the card at these copies; none takes it out. */
+export function withCopies(cards: DeckCardDto[], name: string, copies: number): DeckCardDto[] {
+  return copies <= 0 ? cards.filter((c) => c.name !== name) : cards.map((c) => (c.name === name ? { ...c, copies } : c));
+}
+
+/**
+ * The list with the lands of a mana base the app proposed: the cards it has keep their place and their copies, more where the mana base
+ * adds some, never fewer; lands new to it come last.
+ */
+export function withLands(cards: DeckCardDto[], lands: DeckCardDto[]): DeckCardDto[] {
+  const proposed = new Map(lands.map((l) => [l.name, l.copies]));
+  const kept = cards.map((c) => ({ ...c, copies: Math.max(c.copies, proposed.get(c.name) ?? 0) }));
+  return [...kept, ...lands.filter((l) => !cards.some((c) => c.name === l.name)).map((l) => ({ name: l.name, copies: l.copies }))];
+}
+
 /** The colors of a WUBRG code in WUBRG order, without repeats or other letters. */
 export function colorCode(colors: Iterable<string>): string {
   const picked = new Set(colors);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isBasicLand } from '../decks';
 import { useT } from '../i18n';
 import type { EntryDto } from '../types';
 import { Icon } from './Icons';
@@ -45,10 +46,15 @@ export default function CardDialog({ entry, onClose }: { entry: EntryDto | null;
             </div>
           )}
           <p className="mt-3">
-            <ManaCost cost={entry.manaCost} /> · {entry.typeLine}
+            {entry.manaCost && (
+              <>
+                <ManaCost cost={entry.manaCost} /> ·{' '}
+              </>
+            )}
+            {entry.typeLine}
           </p>
           <p className="muted small">
-            ×{entry.copies} ({entry.owned} {t('card.owned')})
+            ×{entry.copies} ({isBasicLand(entry.typeLine) ? t('card.basic') : `${entry.owned} ${t('card.owned')}`})
           </p>
           {entry.roles.length > 0 && (
             <div className="wrap gap-1 mt-3">

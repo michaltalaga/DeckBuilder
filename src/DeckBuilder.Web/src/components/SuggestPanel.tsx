@@ -36,9 +36,9 @@ export function changeEntry(c: ChangeDto): EntryDto {
   };
 }
 
-/** Whether the deck lists the card among its lands. */
+/** Whether the deck lists the card among its lands (basics among them). */
 function isLandIn(deck: DeckDto, name: string): boolean {
-  return deck.lands.some((e) => e.name === name) || deck.basics.some((b) => b.name === name);
+  return deck.lands.some((e) => e.name === name);
 }
 
 /**

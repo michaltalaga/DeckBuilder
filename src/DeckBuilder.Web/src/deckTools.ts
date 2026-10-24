@@ -4,14 +4,9 @@ import type { Source } from './store';
 
 // Helpers of the deck page's "How to play" and "Improve" tabs.
 
-/** The deck as a card list: creatures, spells, lands, then basics. */
+/** The deck as a card list: creatures, spells, then lands (basics among them). */
 export function deckList(deck: DeckDto): DeckCardDto[] {
-  return [
-    ...deck.creatures.map((e) => ({ name: e.name, copies: e.copies })),
-    ...deck.spells.map((e) => ({ name: e.name, copies: e.copies })),
-    ...deck.lands.map((e) => ({ name: e.name, copies: e.copies })),
-    ...deck.basics.map((b) => ({ name: b.name, copies: b.count })),
-  ];
+  return [...deck.creatures, ...deck.spells, ...deck.lands].map((e) => ({ name: e.name, copies: e.copies }));
 }
 
 /** Where the owned copies come from, for the deck endpoints. */

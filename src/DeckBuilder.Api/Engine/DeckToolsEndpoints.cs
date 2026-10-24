@@ -163,7 +163,8 @@ public static class DeckToolsEndpoints
             return Results.Json(dto, ContractsJsonContext.Default.AiJobDto);
         });
 
-        // A deck list as the app shows it: owned copies, curve, sources, checks; with lands, a mana base fills it first.
+        // A deck list as the app shows it: owned copies, curve, sources, checks; asked for lands, a mana base fills it first. Its lands,
+        // basics too, are the player's cards: never changed, only added to when asked.
         app.MapPost("/api/decks/complete", async (CompleteDeckRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
@@ -176,7 +177,7 @@ public static class DeckToolsEndpoints
             // The deck's colors: the ones picked, and every color its cards need.
             var colors = list.Where(x => !x.Card.IsBasicLand).Aggregate(ParseColors(request.Colors) ?? Color.None, (c, x) => c | x.Card.Identity);
             var lists = new DeckLists(host.Index!, await host.TextsAsync());
-            if (request.Lands != false && colors != Color.None) list = lists.WithManaBase(list, colors, collection, format, request.LandCount ?? plan?.Lands ?? 0, plan?.Pace);
+            if (request.Lands == true && colors != Color.None) list = lists.WithManaBase(list, colors, collection, format, request.LandCount ?? plan?.Lands ?? 0, plan?.Pace);
             // Copies not owned are the ones to craft, so the checks only count them against the rules, not against a budget.
             var (stats, checks) = lists.Evaluate(list, colors, format, collection, new WildcardBudget(99, 99, 99, 99), plan);
             return Results.Json(DeckMapper.ToDeck(list, colors, stats, checks, collection, plan, DeckMapper.ParseLang(request.Lang)), ContractsJsonContext.Default.DeckDto);

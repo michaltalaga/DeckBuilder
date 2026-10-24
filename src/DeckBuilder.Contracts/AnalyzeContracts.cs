@@ -31,7 +31,8 @@ public sealed record WarningDto(string Kind, string Text);
 
 /// <summary>
 /// One card of a deck: its copies and the copies owned (the rest are crafted on MTG Arena with <paramref name="Rarity"/> wildcards,
-/// "common" … "mythic"), its roles in the deck and why it is there, from the deck's plan. Image URLs point at Scryfall's CDN.
+/// "common" … "mythic"; every copy of a basic land counts as owned), its roles in the deck and why it is there, from the deck's plan.
+/// Image URLs point at Scryfall's CDN.
 /// </summary>
 public sealed record EntryDto(
     string Name,
@@ -46,15 +47,13 @@ public sealed record EntryDto(
     string? ImageBack,
     string Rarity = "");
 
-public sealed record BasicDto(string Color, string Name, int Count);
-
 public sealed record SourceDto(string Color, int Count);
 
 public sealed record ExportDto(string Moxfield, string Archidekt, string Arena);
 
 /// <summary>
-/// A deck list as the app sees it: its cards grouped (creatures, other spells, nonbasic lands, basics), the curve of its spells by mana
-/// value 0-5+, the lands making each of its colors, the copies of interaction and early plays by the roles of its plan, and the checks.
+/// A deck list as the app sees it: its cards grouped (creatures, other spells, lands with the basics among them), the curve of its spells
+/// by mana value 0-5+, the lands making each of its colors, the copies of interaction and early plays by the roles of its plan, and the checks.
 /// </summary>
 public sealed record DeckDto(
     string Colors,
@@ -67,7 +66,6 @@ public sealed record DeckDto(
     IReadOnlyList<EntryDto> Creatures,
     IReadOnlyList<EntryDto> Spells,
     IReadOnlyList<EntryDto> Lands,
-    IReadOnlyList<BasicDto> Basics,
     int[] Curve,
     IReadOnlyList<SourceDto> Sources,
     ExportDto Export);

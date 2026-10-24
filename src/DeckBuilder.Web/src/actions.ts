@@ -1,6 +1,6 @@
 import * as api from './api';
 import { openLoginPopup } from './auth';
-import { colorCode } from './decks';
+import { colorCode, withLands } from './decks';
 import * as storage from './storage';
 import { getState, scopeIds, scopeStamp, setState, type Lang, type Scope, type Source, type Toast } from './store';
 import { applyTheme, readTheme, type Theme } from './theme';
@@ -422,11 +422,12 @@ export async function addLandsToCustomDeck(id: string): Promise<number> {
   const custom = s.custom?.[id];
   if (!custom) return 0;
   const filled = await api.completeDeck({ ...deckSource(s.source), format: custom.format ?? s.format, lang: s.lang, colors: custom.colors, cards: custom.cards, lands: true, plan: custom.plan ?? null });
-  const lands = [...filled.lands.map((e) => ({ name: e.name, copies: e.copies })), ...filled.basics.map((b) => ({ name: b.name, copies: b.count }))];
-  if (lands.length === 0) return 0;
-  const cards = [...custom.cards.filter((c) => !lands.some((l) => l.name === c.name)), ...lands];
+  // The lands the deck has, basics too, stay as the player set them: the mana base only adds.
+  const cards = withLands(custom.cards, filled.lands);
+  const added = cards.reduce((n, c) => n + c.copies, 0) - custom.cards.reduce((n, c) => n + c.copies, 0);
+  if (added <= 0) return 0;
   await saveCustomDeck(id, { cards });
-  return lands.reduce((n, l) => n + l.copies, 0) - custom.cards.filter((c) => lands.some((l) => l.name === c.name)).reduce((n, c) => n + c.copies, 0);
+  return added;
 }
 
 export async function deleteCustomDeck(id: string): Promise<void> {

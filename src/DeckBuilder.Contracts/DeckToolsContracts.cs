@@ -154,9 +154,9 @@ public sealed record ParseDeckRequest(string? Text);
 public sealed record ParsedDeckDto(string? Name, IReadOnlyList<DeckCardDto> Cards, IReadOnlyList<DeckCardDto> Sideboard, IReadOnlyList<UnmatchedDto> Unmatched);
 
 /// <summary>
-/// A deck list with what the source owns of it (cards not owned are the ones to craft), its curve, mana sources and checks; with
-/// <paramref name="Lands"/>, a mana base fills it to the land count first (<paramref name="LandCount"/>, or the curve's): the player's
-/// lands of its colors, then basics. <paramref name="Plan"/> gives the cards their roles.
+/// A deck list with what the source owns of it (cards not owned are the ones to craft), its curve, mana sources and checks; only with
+/// <paramref name="Lands"/> true, a mana base fills it to the land count first (<paramref name="LandCount"/>, or the curve's): the
+/// player's lands of its colors, then basics, added to the lands the list has. <paramref name="Plan"/> gives the cards their roles.
 /// </summary>
 public sealed record CompleteDeckRequest(
     string? Text,

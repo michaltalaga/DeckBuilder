@@ -315,6 +315,10 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         var bolt = Assert.Single(mine!.Cards, c => c.Name == "Lightning Bolt");
         Assert.True(bolt.Owned >= 3, $"copies owned: {bolt.Owned}");
 
+        // Basic lands are free: the search of one's own cards finds them too, with no copies to tell.
+        var basics = await client.GetFromJsonAsync("/api/cards/search?q=plains&owned=true&format=standard", ContractsJsonContext.Default.CardSearchResult);
+        Assert.Null(Assert.Single(basics!.Cards, c => c.Name == "Plains").Owned);
+
         // A wishlist holds cards the user wants, not cards they have.
         var wished = await client.GetFromJsonAsync("/api/cards/search?q=wrath&owned=true", ContractsJsonContext.Default.CardSearchResult);
         Assert.DoesNotContain(wished!.Cards, c => c.Name == "Wrath of God");

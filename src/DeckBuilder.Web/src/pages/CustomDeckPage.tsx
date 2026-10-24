@@ -4,7 +4,7 @@ import { addLandsToCustomDeck, deleteCustomDeck, ensureCustomDeck, saveCustomDec
 import AddCardBox from '../components/AddCardBox';
 import CardDialog from '../components/CardDialog';
 import DeckImportSheet from '../components/DeckImportSheet';
-import { CardName, cardPreview } from '../components/CardPreview';
+import { cardPreview } from '../components/CardPreview';
 import ColorPips from '../components/ColorPips';
 import CraftList from '../components/CraftList';
 import FormatSelect from '../components/FormatSelect';
@@ -16,10 +16,10 @@ import PlanPanel from '../components/PlanPanel';
 import QuantityStepper from '../components/QuantityStepper';
 import SuggestPanel from '../components/SuggestPanel';
 import { Alert, Chip, Paper, Progress } from '../components/Ui';
-import { deckColors, type DeckColor } from '../decks';
+import { addCopy, basicLands, copyLimit, deckColors, isBasicLand, withCopies, type DeckColor } from '../decks';
 import { useT } from '../i18n';
 import { useAppState } from '../store';
-import type { CardHit, DeckDto, EntryDto } from '../types';
+import type { CardHit, DeckCardDto, DeckDto, EntryDto } from '../types';
 
 const tabs = ['cards', 'guide', 'suggest'] as const;
 type Tab = (typeof tabs)[number];
@@ -81,7 +81,11 @@ export default function CustomDeckPage() {
   const deck = shown ?? completed;
   const chosen = custom.cards;
   const pinned = new Set(custom.pinned);
-  const spellCopies = chosen.filter((c) => !isLand(deck, c.name)).reduce((n, c) => n + c.copies, 0);
+  const spells = chosen.filter((c) => !isLand(deck, c.name));
+  const lands = chosen.filter((c) => isLand(deck, c.name));
+  const spellCopies = copiesOf(spells);
+  const entries = deck ? [...deck.creatures, ...deck.spells, ...deck.lands] : [];
+  const entryOf = (cardName: string) => entries.find((e) => e.name === cardName);
 
   async function save(patch: Parameters<typeof saveCustomDeck>[1]) {
     setBusy(true);
@@ -96,14 +100,13 @@ export default function CustomDeckPage() {
   }
 
   function setCopies(cardName: string, copies: number) {
-    const cards = copies <= 0 ? chosen.filter((c) => c.name !== cardName) : chosen.map((c) => (c.name === cardName ? { ...c, copies } : c));
+    const cards = withCopies(chosen, cardName, copies);
     void save({ cards, pinned: custom!.pinned.filter((p) => cards.some((c) => c.name === p)) });
   }
 
   function add(hit: CardHit) {
-    const present = chosen.find((c) => c.name === hit.name);
     // One copy per tap: the player adds the next ones themselves.
-    const cards = present ? chosen.map((c) => (c.name === hit.name ? { ...c, copies: Math.min(4, c.copies + 1) } : c)) : [...chosen, { name: hit.name, copies: 1 }];
+    const cards = addCopy(chosen, hit.name, isBasicLand(hit.typeLine));
     // A card the player picks by hand is the heart of the deck: suggestions never cut it.
     void save({ cards, pinned: pinned.has(hit.name) ? custom!.pinned : [...custom!.pinned, hit.name] });
     toast(t('build.added', hit.name), 'success');
@@ -113,7 +116,7 @@ export default function CustomDeckPage() {
     setBusy(true);
     try {
       const added = await addLandsToCustomDeck(id);
-      toast(added > 0 ? t('build.lands.added', added) : t('build.lands.none'), added > 0 ? 'success' : 'warning');
+      toast(added > 0 ? t('build.lands.added', added) : t(lands.length > 0 ? 'build.lands.enough' : 'build.lands.none'), added > 0 ? 'success' : 'warning');
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
@@ -164,8 +167,35 @@ export default function CustomDeckPage() {
     }
   }
 
-  const entries = deck ? [...deck.creatures, ...deck.spells] : [];
-  const entryOf = (cardName: string) => entries.find((e) => e.name === cardName) ?? deck?.lands.find((e) => e.name === cardName);
+  /** A card of the deck, land or spell: open it, pin it, change its copies (up to 4, or any number of a basic land) or take it out. */
+  const row = (c: DeckCardDto, land: boolean) => {
+    const e = entryOf(c.name);
+    const basic = e ? isBasicLand(e.typeLine) : basicLands.includes(c.name);
+    return (
+      <div key={c.name} className="build-row">
+        <button type="button" className="card-open" onClick={() => e && setOpen(e)} {...cardPreview(c.name, e?.imageLarge, e?.imageBack)}>
+          {e?.image ? <img className="card-thumb" src={e.image} alt="" loading="lazy" decoding="async" crossOrigin="anonymous" /> : <span className="card-thumb placeholder" />}
+          <span className="card-main">
+            <span className="card-name">
+              {c.name} {e && <ManaCost cost={e.manaCost} />}
+            </span>
+            <span className="card-sub">{noteOf(t, e) || (land ? e?.typeLine : '')}</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className={`btn btn-icon pin${pinned.has(c.name) ? ' on' : ''}`}
+          aria-pressed={pinned.has(c.name)}
+          title={t(pinned.has(c.name) ? 'build.unpin' : 'build.pin')}
+          aria-label={t(pinned.has(c.name) ? 'build.unpin' : 'build.pin')}
+          onClick={() => togglePin(c.name)}
+        >
+          <Icon name="pin" size={18} />
+        </button>
+        <QuantityStepper value={c.copies} min={0} max={copyLimit(basic)} name={c.name} onChange={(n) => setCopies(c.name, n)} />
+      </div>
+    );
+  };
 
   return (
     <>
@@ -278,45 +308,18 @@ export default function CustomDeckPage() {
 
           {deck && <CraftList deck={deck} onOpen={setOpen} />}
 
-          {chosen.length > 0 && (
+          {spells.length > 0 && (
             <Paper className="paper-tight">
               <h2 className="subtitle px-2 pt-1">{t('build.spells', spellCopies)}</h2>
-              {chosen
-                .filter((c) => !isLand(deck, c.name))
-                .map((c) => {
-                  const e = entryOf(c.name);
-                  return (
-                    <div key={c.name} className="build-row">
-                      <button type="button" className="card-open" onClick={() => e && setOpen(e)} {...cardPreview(c.name, e?.imageLarge, e?.imageBack)}>
-                        {e?.image ? <img className="card-thumb" src={e.image} alt="" loading="lazy" decoding="async" crossOrigin="anonymous" /> : <span className="card-thumb placeholder" />}
-                        <span className="card-main">
-                          <span className="card-name">
-                            {c.name} {e && <ManaCost cost={e.manaCost} />}
-                          </span>
-                          <span className="card-sub">{noteOf(t, e)}</span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn btn-icon pin${pinned.has(c.name) ? ' on' : ''}`}
-                        aria-pressed={pinned.has(c.name)}
-                        title={t(pinned.has(c.name) ? 'build.unpin' : 'build.pin')}
-                        aria-label={t(pinned.has(c.name) ? 'build.unpin' : 'build.pin')}
-                        onClick={() => togglePin(c.name)}
-                      >
-                        <Icon name="pin" size={18} />
-                      </button>
-                      <QuantityStepper value={c.copies} min={0} max={4} name={c.name} onChange={(n) => setCopies(c.name, n)} />
-                    </div>
-                  );
-                })}
+              {spells.map((c) => row(c, false))}
             </Paper>
           )}
 
-          {deck && spellCopies > 0 && (
+          {/* Lands, basics too, are the player's cards like any other: the app only adds a mana base when asked. */}
+          {(lands.length > 0 || (deck && spellCopies > 0)) && (
             <Paper className="paper-tight">
               <h2 className="subtitle px-2 pt-1">
-                {t('deck.lands')} ({deck.landCount})
+                {t('deck.lands')} ({copiesOf(lands)})
               </h2>
               <p className="muted small px-2">{t('build.lands')}</p>
               <div className="px-2 py-2">
@@ -325,23 +328,7 @@ export default function CustomDeckPage() {
                   {t('build.lands.add')}
                 </button>
               </div>
-              {deck.lands.map((e) => (
-                <button key={e.name} type="button" className="card-row" onClick={() => setOpen(e)} {...cardPreview(e.name, e.imageLarge, e.imageBack)}>
-                  {e.image ? <img className="card-thumb" src={e.image} alt="" loading="lazy" decoding="async" crossOrigin="anonymous" /> : <span className="card-thumb placeholder" />}
-                  <span className="card-main">
-                    <span className="card-name">{e.name}</span>
-                    <span className="card-sub">{noteOf(t, e)}</span>
-                  </span>
-                  <span className="card-copies">×{e.copies}</span>
-                </button>
-              ))}
-              <div className="wrap gap-2 px-2 py-2">
-                {deck.basics.map((b) => (
-                  <Chip key={b.color} outlined>
-                    <span className={`pip pip-${b.color.toLowerCase()}`} /> {b.count} × <CardName name={b.name} />
-                  </Chip>
-                ))}
-              </div>
+              {lands.map((c) => row(c, true))}
             </Paper>
           )}
 
@@ -416,7 +403,11 @@ export default function CustomDeckPage() {
   );
 }
 
-/** Whether the deck lists the card among its lands. */
+/** Whether the deck lists the card among its lands; a basic land is one by its name before the deck shows it. */
 function isLand(deck: DeckDto | null, name: string): boolean {
-  return !!deck && (deck.lands.some((e) => e.name === name) || deck.basics.some((b) => b.name === name));
+  return basicLands.includes(name) || (!!deck && deck.lands.some((e) => e.name === name));
+}
+
+function copiesOf(cards: DeckCardDto[]): number {
+  return cards.reduce((n, c) => n + c.copies, 0);
 }

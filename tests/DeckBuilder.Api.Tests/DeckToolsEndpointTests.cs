@@ -262,11 +262,13 @@ public class DeckToolsEndpointTests : IClassFixture<ClaudeApiFactory>
     public async Task CompletingADeckAddsLandsInItsColorsAndChecksIt()
     {
         using var client = Client();
-        var deck = await PostAsync(client, "/api/decks/complete", new CompleteDeckRequest("2 Wrath of God", null, null, "en", "", [new("Wrath of God", 2)]),
+        var deck = await PostAsync(client, "/api/decks/complete", new CompleteDeckRequest("2 Wrath of God", null, null, "en", "", [new("Wrath of God", 2)], Lands: true),
             ContractsJsonContext.Default.CompleteDeckRequest, ContractsJsonContext.Default.DeckDto);
-        // White from Wrath of God, whose pips ask for Plains (the fixture's only basic).
+        // White from Wrath of God, whose pips ask for Plains (the fixture's only basic): a land of the deck like any other, owned as basics are.
         Assert.Equal("W", deck.Colors);
-        Assert.Contains(deck.Basics, b => b.Name == "Plains" && b.Count > 0);
+        var plains = Assert.Single(deck.Lands, e => e.Name == "Plains");
+        Assert.True(plains.Copies > 0);
+        Assert.Equal(plains.Copies, plains.Owned);
         Assert.Equal(2, deck.Creatures.Concat(deck.Spells).Sum(e => e.Copies));
         Assert.Equal(2, deck.Spells.Single().Owned);
         Assert.Contains(deck.Warnings, w => w.Kind == "size");
@@ -275,11 +277,42 @@ public class DeckToolsEndpointTests : IClassFixture<ClaudeApiFactory>
         var plan = new DeckPlanDto("Wrath", "control", "Wipe.", [], 24, [new CardNoteDto("Wrath of God", ["interaction"], "Clears the board.")]);
         var kept = await PostAsync(client, "/api/decks/complete", new CompleteDeckRequest(null, null, null, "en", "", [new("Wrath of God", 2)], Lands: false, Plan: plan),
             ContractsJsonContext.Default.CompleteDeckRequest, ContractsJsonContext.Default.DeckDto);
-        Assert.Empty(kept.Basics);
+        Assert.Empty(kept.Lands);
         var wrath = kept.Spells.Single();
         Assert.Equal(["interaction"], wrath.Roles);
         Assert.Equal(("Clears the board.", 0), (wrath.Why, wrath.Owned));
         Assert.Equal(2, kept.Interaction);
+
+        // Lands are added only when asked.
+        var unasked = await PostAsync(client, "/api/decks/complete", new CompleteDeckRequest(null, null, null, "en", "W", [new("Wrath of God", 2)]),
+            ContractsJsonContext.Default.CompleteDeckRequest, ContractsJsonContext.Default.DeckDto);
+        Assert.Empty(unasked.Lands);
+    }
+
+    [Fact]
+    public async Task ThePlayersBasicLandsStayAsTheySetThem()
+    {
+        using var client = Client();
+        async Task<DeckDto> CompleteAsync(int plains, bool? lands = null, int? landCount = null)
+            => await PostAsync(client, "/api/decks/complete", new CompleteDeckRequest("4 Wrath of God", null, null, "en", "", [new("Wrath of God", 4), new("Plains", plains)], Lands: lands, LandCount: landCount),
+                ContractsJsonContext.Default.CompleteDeckRequest, ContractsJsonContext.Default.DeckDto);
+
+        // 30 Plains: any number of a basic land, none of them to craft, all of them lands and white sources.
+        var deck = await CompleteAsync(30);
+        var plains = Assert.Single(deck.Lands);
+        Assert.Equal(("Plains", 30, 30), (plains.Name, plains.Copies, plains.Owned));
+        Assert.Equal((30, 30), (deck.LandCount, deck.Sources.Single(s => s.Color == "W").Count));
+        Assert.DoesNotContain(deck.Warnings, w => w.Text.Contains("Plains"));
+        Assert.Contains("30 Plains", deck.Export.Arena);
+        Assert.Contains("30 Plains", deck.Export.Moxfield);
+
+        // Edit as text: the export read back is the same deck.
+        var parsed = await PostAsync(client, "/api/decks/parse", new ParseDeckRequest(deck.Export.Arena), ContractsJsonContext.Default.ParseDeckRequest, ContractsJsonContext.Default.ParsedDeckDto);
+        Assert.Equal([new DeckCardDto("Wrath of God", 4), new DeckCardDto("Plains", 30)], parsed.Cards);
+
+        // A mana base asked for adds to the player's Plains, and never takes any away.
+        Assert.Equal(34, (await CompleteAsync(30, lands: true, landCount: 34)).Lands.Single().Copies);
+        Assert.Equal(30, (await CompleteAsync(30, lands: true, landCount: 20)).Lands.Single().Copies);
     }
 
     [Fact]
@@ -327,12 +360,12 @@ public class DeckToolsEndpointTests : IClassFixture<ClaudeApiFactory>
         var plan = new DeckPlanDto("Vampires", "aggro", "Drain them.", [new EnginePackageDto("Deaths", ["Viscera Seer"], ["Blood Artist"], "Each sacrifice drains.")], 22,
             [new CardNoteDto("Blood Artist", ["engine", "nonsense"], "Drains.")]);
         using (var put = await client.PutAsync($"/api/custom-decks/{created.Id}", JsonContent.Create(
-                   new SaveCustomDeckRequest("Vampires", "u", [new("blood artist", 4)], ["Blood Artist", "Doom Blade"], null, plan), ContractsJsonContext.Default.SaveCustomDeckRequest)))
+                   new SaveCustomDeckRequest("Vampires", "u", [new("blood artist", 4), new("Plains", 23)], ["Blood Artist", "Doom Blade"], null, plan), ContractsJsonContext.Default.SaveCustomDeckRequest)))
         {
             Assert.Equal(HttpStatusCode.OK, put.StatusCode);
             var saved = (await put.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CustomDeckDto))!;
             Assert.Equal(("Vampires", "U"), (saved.Name, saved.Colors));
-            Assert.Equal([new DeckCardDto("Blood Artist", 4)], saved.Cards);
+            Assert.Equal([new DeckCardDto("Blood Artist", 4), new DeckCardDto("Plains", 23)], saved.Cards);
             Assert.Equal(["Blood Artist"], saved.Pinned);
             Assert.Equal(("aggro", "Drain them.", 22), (saved.Plan!.Pace, saved.Plan.Plan, saved.Plan.Lands));
             Assert.Equal(["engine"], saved.Plan.Notes.Single().Roles);

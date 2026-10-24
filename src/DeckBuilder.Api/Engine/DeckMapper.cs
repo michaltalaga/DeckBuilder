@@ -37,8 +37,9 @@ public static class DeckMapper
         report.Excluded.Select(e => new ExcludedDto(e.Line, e.Name, e.Quantity, e.Reason)).ToList());
 
     /// <summary>
-    /// A deck list as the app shows it: creatures, other spells, nonbasic lands and basics, each card with the copies owned and its role
-    /// and reason from <paramref name="plan"/>; the curve, the sources of each of its colors, and the checks in words.
+    /// A deck list as the app shows it: creatures, other spells and lands (basics as any land, in the list's order), each card with the
+    /// copies owned and its role and reason from <paramref name="plan"/>; the curve, the sources of each of its colors, and the checks in
+    /// words.
     /// </summary>
     public static DeckDto ToDeck(IReadOnlyList<(Card Card, int Copies)> list, Color colors, DeckStats stats, IReadOnlyList<DeckCheck> checks,
         Collection collection, DeckPlan? plan, Language lang)
@@ -50,7 +51,8 @@ public static class DeckMapper
             return new EntryDto(
                 x.Card.Name,
                 x.Copies,
-                owned.GetValueOrDefault(x.Card.Id),
+                // Basic lands are free and unlimited: every copy counts as owned, none is crafted.
+                x.Card.IsBasicLand ? Math.Max(x.Copies, owned.GetValueOrDefault(x.Card.Id)) : owned.GetValueOrDefault(x.Card.Id),
                 x.Card.ManaCostText,
                 x.Card.TypeLine,
                 note?.Roles ?? [],
@@ -60,15 +62,8 @@ public static class DeckMapper
                 x.Card.HasBackFace ? CardImages.Url(x.Card, "normal", back: true) : null,
                 RarityKey(WildcardBudget.RarityOf(x.Card)));
         }
-        static bool IsBasic(Card card) => card.IsBasicLand && Colors.TryBasicLandColor(card.Name, out _);
 
         var cards = list.Where(x => x.Copies > 0).ToList();
-        var basics = new List<BasicDto>();
-        foreach (var color in Colors.Wubrg)
-        {
-            var n = cards.Where(x => IsBasic(x.Card) && x.Card.Name == Colors.BasicLandName(color)).Sum(x => x.Copies);
-            if (n > 0) basics.Add(new BasicDto(Colors.Letter(color).ToString(), Colors.BasicLandName(color), n));
-        }
         return new DeckDto(
             Colors.ToCode(colors),
             stats.Cards,
@@ -79,8 +74,7 @@ public static class DeckMapper
             checks.Select(c => new WarningDto(c.Kind.ToString().ToLowerInvariant(), DeckChecks.Describe(c, lang))).ToList(),
             cards.Where(x => !x.Card.IsLand && x.Card.IsCreature).Select(Entry).ToList(),
             cards.Where(x => !x.Card.IsLand && !x.Card.IsCreature).Select(Entry).ToList(),
-            cards.Where(x => x.Card.IsLand && !IsBasic(x.Card)).Select(Entry).ToList(),
-            basics,
+            cards.Where(x => x.Card.IsLand).Select(Entry).ToList(),
             stats.Curve,
             Colors.Each(colors).Select(c => new SourceDto(Colors.Letter(c).ToString(), stats.Sources[Colors.IndexOf(c)])).ToList(),
             new ExportDto(

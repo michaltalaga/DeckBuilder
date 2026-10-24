@@ -229,7 +229,7 @@ public class LocalAccountTests
     public async Task TheLocalAccountHasNoDailyLimitOfClaudeAnswers()
     {
         using var factory = new ApiFactory();
-        using var limited = factory.WithWebHostBuilder(builder => builder.UseSetting("Claude:DailyLimit", "1"));
+        using var limited = factory.WithWebHostBuilder(builder => builder.UseSetting("LanguageModel:DailyLimit", "1"));
         var someone = Guid.NewGuid();
         using (var scope = limited.Services.CreateScope())
         {

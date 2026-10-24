@@ -116,7 +116,9 @@ public class AnalyzeEndpointTests : IClassFixture<IndexedApiFactory>
         Assert.Equal([new DeckCardDto("Doom Blade", 4), new DeckCardDto("Wrath of God", 2)], await OwnedAsync(client, new AnalyzeRequest(null, null, "en", [binder, box])));
         Assert.Equal([new DeckCardDto("Doom Blade", 3)], await OwnedAsync(client, new AnalyzeRequest(null, null, "en", [binder])));
 
-        using var anonymous = _factory.CreateClient();
+        // On a server without sign-in, requests from this machine are the local account; without it they are anonymous.
+        using var withoutLocalAccount = _factory.WithWebHostBuilder(builder => builder.UseSetting("Authentication:LocalAccount", "false"));
+        using var anonymous = withoutLocalAccount.CreateClient();
         using var refused = await anonymous.SendAsync(Post("/api/decks/owned", new AnalyzeRequest(null, null, "en", [binder]), ContractsJsonContext.Default.AnalyzeRequest));
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
     }

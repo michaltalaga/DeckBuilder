@@ -24,9 +24,9 @@ builder.Services.AddScoped<CollectionsService>();
 // Card index in memory for lookups (the engine runs in the browser over the user's own cards).
 builder.Services.AddSingleton<IndexHost>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<IndexHost>());
-// Claude (the Claude Code CLI on this machine) writes deck guides and reviews improvements, as jobs.
-builder.Services.Configure<ClaudeOptions>(builder.Configuration.GetSection(ClaudeOptions.Section));
-builder.Services.AddSingleton<IClaude, ClaudeCliClient>();
+// The language model (the Claude Code CLI on this machine or the Anthropic API) builds decks and writes guides, as jobs.
+builder.Services.Configure<AiOptions>(builder.Configuration.GetSection(AiOptions.Section));
+builder.Services.AddSingleton<DeckBuilder.Core.Llm.ILanguageModel, AiModel>();
 builder.Services.AddSingleton<AiJobs>();
 // The MTG Arena client on this machine, read on request.
 builder.Services.AddSingleton<IArenaCollectionSource, ArenaCollectionSource>();

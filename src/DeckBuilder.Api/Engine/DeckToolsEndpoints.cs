@@ -8,6 +8,7 @@ using Collection = DeckBuilder.Core.Matching.Collection;
 using DeckBuilder.Contracts;
 using DeckBuilder.Core.Csv;
 using DeckBuilder.Core.Design;
+using DeckBuilder.Core.Llm;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 using Microsoft.EntityFrameworkCore;
@@ -33,7 +34,7 @@ public static class DeckToolsEndpoints
     {
         // Build: Claude designs a deck from the cards of the source; the app checks it, builds its mana base and saves nothing (the app
         // keeps the deck it gets back).
-        app.MapPost("/api/decks/build", async (BuildDeckRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, IClaude claude, AiJobs jobs,
+        app.MapPost("/api/decks/build", async (BuildDeckRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, ILanguageModel model, AiJobs jobs,
             ExternalProviders providers, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
@@ -47,11 +48,11 @@ public static class DeckToolsEndpoints
             var format = AnalyzeEndpoints.ParseFormat(request.Format);
             var colors = ParseColors(request.Colors);
             var asked = new DeckRequest { Text = text, Format = format, Colors = colors, Budget = Budget(request.Budget), Language = lang };
-            var key = AiJobs.Key(DesignPrompts.Version, "build", claude.Model, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), ColorsKey(colors),
+            var key = AiJobs.Key(DesignPrompts.Version, "build", model.Name, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), ColorsKey(colors),
                 BudgetKey(asked.Budget), text, CollectionKey(collection));
-            var (status, json, jobId) = await AnswerAsync(key, "build", request.Refresh, user, claude, jobs, providers, ct, async token =>
+            var (status, json, jobId) = await AnswerAsync(key, "build", request.Refresh, user, model, jobs, providers, ct, async token =>
             {
-                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), claude.AskAsync);
+                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), model);
                 var deck = await designer.BuildAsync(asked, collection, token);
                 return JsonSerializer.Serialize(DeckMapper.ToDesign(deck, format, DeckLists.Owned(collection)), ContractsJsonContext.Default.DesignDto);
             });
@@ -60,7 +61,7 @@ public static class DeckToolsEndpoints
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
         // Suggest and Improve: the next cards for a deck so far, or swaps for a full one, every one checked.
-        app.MapPost("/api/decks/suggest", async (SuggestRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, IClaude claude, AiJobs jobs,
+        app.MapPost("/api/decks/suggest", async (SuggestRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, ILanguageModel model, AiJobs jobs,
             ExternalProviders providers, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
@@ -79,11 +80,11 @@ public static class DeckToolsEndpoints
             var pinned = (request.Pinned ?? []).Select(host.FindCard).OfType<Card>().Select(c => c.Name).Where(n => list.Any(x => x.Card.Name == n)).Distinct().Order(StringComparer.Ordinal).ToList();
             var deck = new DeckSoFar { Cards = list, Pinned = pinned, Plan = plan, Colors = ParseColors(request.Colors) ?? Color.None, MaxCopies = request.MaxCopies };
             var asked = new DeckRequest { Text = text, Format = format, Budget = Budget(request.Budget), Language = lang };
-            var key = AiJobs.Key(DesignPrompts.Version, "suggest", claude.Model, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), Colors.ToCode(deck.Colors),
+            var key = AiJobs.Key(DesignPrompts.Version, "suggest", model.Name, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), Colors.ToCode(deck.Colors),
                 BudgetKey(asked.Budget), request.MaxCopies.ToString(CultureInfo.InvariantCulture), text, ListKey(list), string.Join(',', pinned), PlanKey(plan), CollectionKey(collection));
-            var (status, json, jobId) = await AnswerAsync(key, "suggest", request.Refresh, user, claude, jobs, providers, ct, async token =>
+            var (status, json, jobId) = await AnswerAsync(key, "suggest", request.Refresh, user, model, jobs, providers, ct, async token =>
             {
-                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), claude.AskAsync);
+                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), model);
                 var changes = await designer.SuggestAsync(asked, deck, collection, token);
                 return JsonSerializer.Serialize(DeckMapper.ToChanges(changes, DeckLists.Owned(collection)), ContractsJsonContext.Default.ChangesDto);
             });
@@ -92,7 +93,7 @@ public static class DeckToolsEndpoints
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
         // What can I build? Deck ideas from the whole collection of the source; picking one builds it.
-        app.MapPost("/api/decks/ideas", async (IdeasRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, IClaude claude, AiJobs jobs,
+        app.MapPost("/api/decks/ideas", async (IdeasRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, ILanguageModel model, AiJobs jobs,
             ExternalProviders providers, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
@@ -102,10 +103,10 @@ public static class DeckToolsEndpoints
             var format = AnalyzeEndpoints.ParseFormat(request.Format);
             var colors = ParseColors(request.Colors);
             var asked = new DeckRequest { Format = format, Colors = colors, Language = lang };
-            var key = AiJobs.Key(DesignPrompts.Version, "ideas", claude.Model, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), ColorsKey(colors), CollectionKey(collection));
-            var (status, json, jobId) = await AnswerAsync(key, "ideas", request.Refresh, user, claude, jobs, providers, ct, async token =>
+            var key = AiJobs.Key(DesignPrompts.Version, "ideas", model.Name, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), ColorsKey(colors), CollectionKey(collection));
+            var (status, json, jobId) = await AnswerAsync(key, "ideas", request.Refresh, user, model, jobs, providers, ct, async token =>
             {
-                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), claude.AskAsync);
+                var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), model);
                 var ideas = await designer.IdeasAsync(asked, collection, token);
                 return JsonSerializer.Serialize(DeckMapper.ToIdeas(ideas), ContractsJsonContext.Default.IdeasDto);
             });
@@ -113,7 +114,7 @@ public static class DeckToolsEndpoints
             return Results.Json(new IdeasResponse(status, result, jobId), ContractsJsonContext.Default.IdeasResponse);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
-        app.MapPost("/api/decks/guide", async (GuideRequest request, ClaimsPrincipal user, IndexHost host, IClaude claude, AiJobs jobs, ExternalProviders providers, CancellationToken ct) =>
+        app.MapPost("/api/decks/guide", async (GuideRequest request, ClaimsPrincipal user, IndexHost host, ILanguageModel model, AiJobs jobs, ExternalProviders providers, CancellationToken ct) =>
         {
             if (!host.IsReady) return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: host.Error);
             var (list, error) = ParseList(host, request.Cards);
@@ -121,13 +122,13 @@ public static class DeckToolsEndpoints
             var lang = DeckMapper.ParseLang(request.Lang);
             var format = AnalyzeEndpoints.ParseFormat(request.Format);
             var plan = DeckMapper.FromPlan(request.Plan);
-            var key = AiJobs.Key(GuidePrompt.Version, claude.Model, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), ListKey(list), PlanKey(plan));
+            var key = AiJobs.Key(GuidePrompt.Version, model.Name, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), ListKey(list), PlanKey(plan));
 
             if (!request.Refresh && await jobs.CachedAsync(key, ct) is { } cached)
                 return Guide(new GuideResponse("ready", JsonSerializer.Deserialize(cached.Json, ContractsJsonContext.Default.GuideDto)));
             if (jobs.Running(key) is { } running) return Guide(new GuideResponse("running", JobId: running.Id));
             if (request.CachedOnly) return Guide(new GuideResponse("none"));
-            var (userId, refusal) = await MayAskAsync(user, claude, jobs, providers, ct);
+            var (userId, refusal) = await MayAskAsync(user, model, jobs, providers, ct);
             if (refusal is not null) return Guide(new GuideResponse(refusal));
 
             var texts = await host.TextsAsync();
@@ -137,7 +138,7 @@ public static class DeckToolsEndpoints
             var brief = DeckBrief.Of(list, colors, stats, plan, texts, format);
             var job = jobs.Start(key, "guide", userId, async token =>
             {
-                var answer = await claude.AskAsync(GuidePrompt.System(lang), GuidePrompt.Schema(brief.Ids), GuidePrompt.Input(brief), token);
+                var answer = await model.AskAsync(GuidePrompt.System(lang), GuidePrompt.Schema(brief.Ids), GuidePrompt.Input(brief), token);
                 var guide = GuidePrompt.Read(answer, brief, DateTime.UtcNow);
                 if (guide.Plan.Length == 0) throw new InvalidDataException("The guide came back empty.");
                 return JsonSerializer.Serialize(guide, ContractsJsonContext.Default.GuideDto);
@@ -259,20 +260,20 @@ public static class DeckToolsEndpoints
     /// The answer to a Claude question: kept under <paramref name="key"/> (unless <paramref name="refresh"/>), the job answering it now,
     /// or a new one; or why Claude cannot be asked ("unavailable", "signin", "limit").
     /// </summary>
-    private static async Task<(string Status, string? Json, string? JobId)> AnswerAsync(string key, string kind, bool refresh, ClaimsPrincipal user, IClaude claude,
+    private static async Task<(string Status, string? Json, string? JobId)> AnswerAsync(string key, string kind, bool refresh, ClaimsPrincipal user, ILanguageModel model,
         AiJobs jobs, ExternalProviders providers, CancellationToken ct, Func<CancellationToken, Task<string>> run)
     {
         if (!refresh && await jobs.CachedAsync(key, ct) is { } cached) return ("ready", cached.Json, null);
         if (jobs.Running(key) is { } running) return ("running", null, running.Id);
-        var (userId, refusal) = await MayAskAsync(user, claude, jobs, providers, ct);
+        var (userId, refusal) = await MayAskAsync(user, model, jobs, providers, ct);
         if (refusal is not null) return (refusal, null, null);
         return ("running", null, jobs.Start(key, kind, userId, run).Id);
     }
 
     /// <summary>Who asks, or why Claude cannot be asked: "unavailable", "signin" (the server has sign-in and the user is out) or "limit".</summary>
-    private static async Task<(Guid? UserId, string? Refusal)> MayAskAsync(ClaimsPrincipal user, IClaude claude, AiJobs jobs, ExternalProviders providers, CancellationToken ct)
+    private static async Task<(Guid? UserId, string? Refusal)> MayAskAsync(ClaimsPrincipal user, ILanguageModel model, AiJobs jobs, ExternalProviders providers, CancellationToken ct)
     {
-        if (!claude.Available) return (null, "unavailable");
+        if (!model.Available) return (null, "unavailable");
         var id = CollectionEndpoints.UserId(user);
         if (id == Guid.Empty && providers.Enabled.Count > 0) return (null, "signin");
         Guid? userId = id == Guid.Empty ? null : id;

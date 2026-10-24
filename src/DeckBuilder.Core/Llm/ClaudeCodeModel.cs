@@ -2,56 +2,72 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 
-namespace DeckBuilder.Core.Claude;
-
-/// <summary>A failed Claude CLI call. <see cref="Fatal"/> failures (not signed in, usage limit) stop the whole run.</summary>
-public sealed class ClaudeCliException(string message, bool fatal) : Exception(message)
-{
-    public bool Fatal { get; } = fatal;
-}
-
-public sealed class ClaudeCliOptions
-{
-    /// <summary>The claude executable; on Windows an npm install's claude.cmd is resolved to the claude.exe it starts.</summary>
-    public string Command { get; init; } = "claude";
-    public string Model { get; init; } = "opus";
-    public string Effort { get; init; } = "medium";
-    public TimeSpan Timeout { get; init; } = TimeSpan.FromMinutes(10);
-}
+namespace DeckBuilder.Core.Llm;
 
 /// <summary>
-/// Runs one prompt through the Claude Code CLI in print mode (<c>claude -p</c>), on the signed-in subscription:
-/// no tools, no MCP servers, no session saved, a replaced system prompt and a JSON Schema for the answer.
+/// Claude through the Claude Code CLI in print mode (<c>claude -p</c>), on the subscription it is signed in with: no tools, no MCP
+/// servers, no session saved, a replaced system prompt and a JSON Schema for the answer. It runs in an empty folder of its own, so no
+/// project instructions (CLAUDE.md) reach the conversation.
 /// </summary>
-public sealed class ClaudeCli
+public sealed class ClaudeCodeModel : ILanguageModel
 {
-    private readonly ClaudeCliOptions _options;
-    private readonly string _executable;
+    public const string Provider = "claude-code";
+    public const string DefaultModel = "opus";
 
-    public ClaudeCli(ClaudeCliOptions options)
+    private readonly string _command;
+    private readonly string? _executable;
+    private readonly string _model;
+    private readonly string _effort;
+    private readonly TimeSpan _timeout;
+    private readonly Lazy<string> _workDir = new(() => Directory.CreateTempSubdirectory("deckbuilder-claude-").FullName);
+
+    public ClaudeCodeModel(LanguageModelOptions options)
     {
-        _options = options;
-        _executable = Resolve(options.Command);
+        _command = options.Command;
+        _executable = Find(options.Command);
+        _model = options.Model is { Length: > 0 } model ? model : DefaultModel;
+        _effort = options.Effort;
+        _timeout = options.Timeout;
     }
 
+    public string Name => $"{Provider}/{_model}/{_effort}";
+
+    public string? Unavailable => _executable is null ? $"the Claude Code CLI '{_command}' was not found: install Claude Code, or give the full path of claude" : null;
+
     /// <summary>Sends <paramref name="input"/> on stdin and returns the structured answer.</summary>
-    public async Task<JsonElement> RunAsync(string systemPromptFile, string schema, string input, string workDir, CancellationToken ct)
+    public async Task<JsonElement> AskAsync(string system, string schema, string input, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo(_executable)
+        if (_executable is null) throw new LanguageModelException(Unavailable!, fatal: true);
+        // A system prompt file per question, so questions asked at the same time never share one.
+        var systemFile = Path.Combine(_workDir.Value, "system-" + Guid.NewGuid().ToString("N") + ".txt");
+        await File.WriteAllTextAsync(systemFile, system, new UTF8Encoding(false), ct);
+        try
+        {
+            return await RunAsync(_executable, systemFile, schema, input, ct);
+        }
+        finally
+        {
+            try { File.Delete(systemFile); } catch (IOException) { }
+        }
+    }
+
+    private async Task<JsonElement> RunAsync(string executable, string systemFile, string schema, string input, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(executable)
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-            WorkingDirectory = workDir,
+            WorkingDirectory = _workDir.Value,
             StandardInputEncoding = new UTF8Encoding(false),
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
         foreach (var arg in new[]
                  {
-                     "-p", "--model", _options.Model, "--effort", _options.Effort, "--tools", "", "--strict-mcp-config",
-                     "--no-session-persistence", "--disable-slash-commands", "--system-prompt-file", systemPromptFile,
+                     "-p", "--model", _model, "--effort", _effort, "--tools", "", "--strict-mcp-config",
+                     "--no-session-persistence", "--disable-slash-commands", "--system-prompt-file", systemFile,
                      "--output-format", "json", "--json-schema", schema,
                  })
             psi.ArgumentList.Add(arg);
@@ -63,11 +79,11 @@ public sealed class ClaudeCli
         }
         catch (System.ComponentModel.Win32Exception e)
         {
-            throw new ClaudeCliException($"could not start '{_executable}': {e.Message}. Install Claude Code or pass --claude <path>.", fatal: true);
+            throw new LanguageModelException($"could not start '{executable}': {e.Message}", fatal: true);
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(_options.Timeout);
+        timeout.CancelAfter(_timeout);
         var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
         var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
         try
@@ -80,7 +96,7 @@ public sealed class ClaudeCli
         {
             try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
             if (ct.IsCancellationRequested) throw;
-            throw new ClaudeCliException($"no answer within {_options.Timeout.TotalMinutes:0} minutes", fatal: false);
+            throw new LanguageModelException($"no answer within {_timeout.TotalMinutes:0} minutes", fatal: false);
         }
         return Parse(await stdout, await stderr);
     }
@@ -96,12 +112,12 @@ public sealed class ClaudeCli
         catch (JsonException)
         {
             var detail = (stderr.Length > 0 ? stderr : stdout).Trim();
-            throw new ClaudeCliException("unexpected CLI output: " + (detail.Length > 300 ? detail[..300] : detail), fatal: false);
+            throw new LanguageModelException("unexpected CLI output: " + (detail.Length > 300 ? detail[..300] : detail), fatal: false);
         }
 
         var text = result.TryGetProperty("result", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "" : "";
         if (result.TryGetProperty("is_error", out var isError) && isError.ValueKind == JsonValueKind.True)
-            throw new ClaudeCliException(text.Length > 0 ? text : "the CLI reported an error", IsFatal(text));
+            throw new LanguageModelException(text.Length > 0 ? text : "the CLI reported an error", IsFatal(text));
         if (result.TryGetProperty("structured_output", out var structured) && structured.ValueKind == JsonValueKind.Object)
             return structured;
 
@@ -118,7 +134,7 @@ public sealed class ClaudeCli
             {
             }
         }
-        throw new ClaudeCliException("the answer is not JSON: " + (text.Length > 300 ? text[..300] : text), fatal: false);
+        throw new LanguageModelException("the answer is not JSON: " + (text.Length > 300 ? text[..300] : text), fatal: false);
     }
 
     private static bool IsFatal(string message)

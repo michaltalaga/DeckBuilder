@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using DeckBuilder.Api.Data;
 using DeckBuilder.Core.Design;
-using DeckBuilder.Core.Claude;
+using DeckBuilder.Core.Llm;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -24,7 +24,7 @@ public sealed class AiJob
     public string? Error => Answer.Exception?.InnerException switch
     {
         null => null,
-        ClaudeCliException e => e.Message,
+        LanguageModelException e => e.Message,
         DesignException e => e.Message,
         OperationCanceledException => "The server stopped before Claude answered.",
         _ => "Claude's answer could not be used.",
@@ -45,9 +45,9 @@ public sealed class AiJobs
     private readonly IServiceScopeFactory _scopes;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly ILogger<AiJobs> _logger;
-    private readonly ClaudeOptions _options;
+    private readonly AiOptions _options;
 
-    public AiJobs(IServiceScopeFactory scopes, IHostApplicationLifetime lifetime, IOptions<ClaudeOptions> options, ILogger<AiJobs> logger)
+    public AiJobs(IServiceScopeFactory scopes, IHostApplicationLifetime lifetime, IOptions<AiOptions> options, ILogger<AiJobs> logger)
     {
         _scopes = scopes;
         _lifetime = lifetime;

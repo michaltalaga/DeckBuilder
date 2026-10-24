@@ -1,7 +1,5 @@
 using System.CommandLine;
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using DeckBuilder.ArenaReader;
 using DeckBuilder.Core.Arena;
@@ -11,7 +9,7 @@ using DeckBuilder.Core.Index;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 using DeckBuilder.DataBuild.Build;
-using DeckBuilder.Core.Claude;
+using DeckBuilder.Core.Llm;
 
 /// <summary>
 /// <c>build</c> and <c>ideas</c>: Claude designs decks from the player's own cards (<see cref="DeckDesigner"/>), read from MTG Arena
@@ -32,7 +30,7 @@ internal static class DesignCommands
         var command = new Command("build", "Build a deck with Claude from your own cards, or suggest the next cards for one (--deck)")
         {
             requestArgument, deckOption, pinOption, countOption, outOption, dataOption, langOption,
-            options.Format, options.Colors, options.Budget, options.Collection, options.Model, options.Effort, options.Claude, options.Trace,
+            options.Format, options.Colors, options.Budget, options.Collection, options.Provider, options.Model, options.Effort, options.Claude, options.Trace,
         };
         command.SetAction(async (parseResult, ct) =>
         {
@@ -85,7 +83,7 @@ internal static class DesignCommands
                 if (parseResult.GetValue(outOption) is { } outPath) await SaveAsync(outPath, changes.Plan, changes.Colors, request.Format, after, soFar.Pinned, ct);
                 return 0;
             }
-            catch (Exception e) when (e is DesignException or ClaudeCliException)
+            catch (Exception e) when (e is DesignException or LanguageModelException)
             {
                 Console.Error.WriteLine(e.Message);
                 return 1;
@@ -99,7 +97,7 @@ internal static class DesignCommands
         var options = new Shared();
         var command = new Command("ideas", "What can I build? Six to ten deck ideas from your whole collection, by Claude")
         {
-            dataOption, langOption, options.Format, options.Colors, options.Collection, options.Model, options.Effort, options.Claude, options.Trace,
+            dataOption, langOption, options.Format, options.Colors, options.Collection, options.Provider, options.Model, options.Effort, options.Claude, options.Trace,
         };
         command.SetAction(async (parseResult, ct) =>
         {
@@ -119,7 +117,7 @@ internal static class DesignCommands
                 }
                 return 0;
             }
-            catch (Exception e) when (e is DesignException or ClaudeCliException)
+            catch (Exception e) when (e is DesignException or LanguageModelException)
             {
                 Console.Error.WriteLine(e.Message);
                 return 1;
@@ -128,17 +126,20 @@ internal static class DesignCommands
         return command;
     }
 
-    /// <summary>The options both commands take, and loading what they need: the index, the collection, Claude.</summary>
+    /// <summary>The options both commands take, and loading what they need: the index, the collection, the language model.</summary>
     private sealed class Shared
     {
+        private static readonly LanguageModelOptions Defaults = new();
+
         public Option<string?> Format { get; } = new("--format") { Description = "standard, historic, timeless, pioneer, modern, legacy, vintage or pauper; none: any card" };
         public Option<string?> Colors { get; } = new("--colors") { Description = "The deck's colors as WUBRG letters, e.g. UB; none: Claude chooses" };
         public Option<string> Budget { get; } = new("--budget") { Description = "Wildcards to craft with: common,uncommon,rare,mythic", DefaultValueFactory = _ => "0,0,0,0" };
         public Option<string?> Collection { get; } = new("--collection") { Description = "Collection file (any supported export, or Arena card id -> copies JSON); none: read MTG Arena running on this PC" };
-        public Option<string> Model { get; } = new("--model") { Description = "Claude model alias or name", DefaultValueFactory = _ => "opus" };
-        public Option<string> Effort { get; } = new("--effort") { Description = "low, medium, high, xhigh or max", DefaultValueFactory = _ => "medium" };
-        public Option<string> Claude { get; } = new("--claude") { Description = "Path of the claude executable", DefaultValueFactory = _ => "claude" };
-        public Option<string?> Trace { get; } = new("--trace") { Description = "Folder to write every question to Claude and its answer to" };
+        public Option<string> Provider { get; } = new("--provider") { Description = $"The language model: {ClaudeCodeModel.Provider} (the claude CLI, signed in) or {AnthropicApiModel.Provider} (the Anthropic API, key in ANTHROPIC_API_KEY)", DefaultValueFactory = _ => Defaults.Provider };
+        public Option<string?> Model { get; } = new("--model") { Description = $"The provider's model; none: {ClaudeCodeModel.DefaultModel} ({ClaudeCodeModel.Provider}), {AnthropicApiModel.DefaultModel} ({AnthropicApiModel.Provider})" };
+        public Option<string> Effort { get; } = new("--effort") { Description = "low, medium, high, xhigh or max", DefaultValueFactory = _ => Defaults.Effort };
+        public Option<string> Claude { get; } = new("--claude") { Description = "Path of the claude executable", DefaultValueFactory = _ => Defaults.Command };
+        public Option<string?> Trace { get; } = new("--trace") { Description = "Folder to write every question to the model and its answer to" };
 
         public async Task<(CardIndex Index, Collection Collection, DeckDesigner Designer, DeckRequest Request, IndexManifest Manifest)?> LoadAsync(
             ParseResult parseResult, string dataDir, string? lang, CancellationToken ct)
@@ -154,6 +155,19 @@ internal static class DesignCommands
                 format = f;
             }
             Color? colors = parseResult.GetValue(Colors) is { Length: > 0 } code ? DeckBuilder.Core.Model.Colors.Parse(code) : null;
+            var model = LanguageModels.Create(new LanguageModelOptions
+            {
+                Provider = parseResult.GetValue(Provider)!,
+                Model = parseResult.GetValue(Model) ?? "",
+                Effort = parseResult.GetValue(Effort)!,
+                Command = parseResult.GetValue(Claude)!,
+            });
+            if (model.Unavailable is { } unavailable)
+            {
+                Console.Error.WriteLine(unavailable);
+                return null;
+            }
+            if (parseResult.GetValue(Trace) is { } trace) model = new TracedModel(model, Directory.CreateDirectory(trace).FullName);
             var index = await IndexFiles.LoadAsync(dataDir, ct);
             var manifest = await IndexFiles.ReadManifestAsync(dataDir, ct);
             var texts = await IndexFiles.LoadTextsAsync(dataDir, manifest, ct);
@@ -165,29 +179,8 @@ internal static class DesignCommands
             var collection = await LoadCollectionAsync(parseResult.GetValue(Collection), index, manifest, await IndexFiles.LoadArenaIdsAsync(dataDir, manifest, ct), ct);
             if (collection is null) return null;
 
-            var cli = new ClaudeCli(new ClaudeCliOptions
-            {
-                Command = parseResult.GetValue(Claude)!,
-                Model = parseResult.GetValue(Model)!,
-                Effort = parseResult.GetValue(Effort)!,
-                Timeout = TimeSpan.FromMinutes(15),
-            });
-            // The CLI runs in an empty folder so no project instructions reach the conversation.
-            var workDir = Directory.CreateTempSubdirectory("deckbuilder-design-").FullName;
-            var trace = parseResult.GetValue(Trace);
-            if (trace is not null) Directory.CreateDirectory(trace);
-            var asked = 0;
-            async Task<JsonElement> Ask(string system, string schema, string input, CancellationToken token)
-            {
-                var systemFile = Path.Combine(workDir, "system-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(system)))[..16] + ".txt");
-                if (!File.Exists(systemFile)) await File.WriteAllTextAsync(systemFile, system, new UTF8Encoding(false), token);
-                var n = Interlocked.Increment(ref asked).ToString("00", CultureInfo.InvariantCulture);
-                if (trace is not null) await File.WriteAllTextAsync(Path.Combine(trace, n + "-question.txt"), system + "\n\n=== schema\n" + schema + "\n\n=== input\n" + input, token);
-                var answer = await cli.RunAsync(systemFile, schema, input, workDir, token);
-                if (trace is not null) await File.WriteAllTextAsync(Path.Combine(trace, n + "-answer.json"), JsonSerializer.Serialize(answer, FileJson), token);
-                return answer;
-            }
-            var designer = new DeckDesigner(index, texts, Ask, message => Console.WriteLine(message));
+            Console.WriteLine($"model: {model.Name}");
+            var designer = new DeckDesigner(index, texts, model, message => Console.WriteLine(message));
             var request = new DeckRequest
             {
                 Format = format,
@@ -196,6 +189,25 @@ internal static class DesignCommands
                 Language = string.Equals(lang, "pl", StringComparison.OrdinalIgnoreCase) ? Language.Pl : Language.En,
             };
             return (index, collection, designer, request, manifest);
+        }
+    }
+
+    /// <summary>A model that writes every question and its answer to a folder (<c>--trace</c>).</summary>
+    private sealed class TracedModel(ILanguageModel model, string folder) : ILanguageModel
+    {
+        private int _asked;
+
+        public string Name => model.Name;
+
+        public string? Unavailable => model.Unavailable;
+
+        public async Task<JsonElement> AskAsync(string system, string schema, string input, CancellationToken ct)
+        {
+            var n = Interlocked.Increment(ref _asked).ToString("00", CultureInfo.InvariantCulture);
+            await File.WriteAllTextAsync(Path.Combine(folder, n + "-question.txt"), system + "\n\n=== schema\n" + schema + "\n\n=== input\n" + input, ct);
+            var answer = await model.AskAsync(system, schema, input, ct);
+            await File.WriteAllTextAsync(Path.Combine(folder, n + "-answer.json"), JsonSerializer.Serialize(answer, FileJson), ct);
+            return answer;
         }
     }
 

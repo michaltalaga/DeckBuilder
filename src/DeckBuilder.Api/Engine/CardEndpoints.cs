@@ -12,14 +12,14 @@ public static class CardEndpoints
 
     public static IEndpointRouteBuilder MapCardEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/status", (IndexHost host, ExternalProviders providers, DeckBuilder.Api.Ai.IClaude claude) => Results.Ok(new StatusDto(
+        app.MapGet("/api/status", (IndexHost host, ExternalProviders providers, DeckBuilder.Core.Llm.ILanguageModel model) => Results.Ok(new StatusDto(
             host.IsReady,
             host.Error,
             host.Manifest?.Version ?? "",
             host.Manifest?.ScryfallUpdatedAt ?? "",
             host.Index?.Cards.Length ?? 0,
             providers.Enabled,
-            claude.Available,
+            model.Available,
             host.Build)));
 
         // The setup screen's "Try again" after a failed build of the index (no internet, say).

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using DeckBuilder.Core.Assembly;
 using DeckBuilder.Core.Design;
+using DeckBuilder.Core.Llm;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 
@@ -62,11 +63,15 @@ public static class Dimir
 }
 
 /// <summary>Answers like Claude would, from a function of the question; records every question.</summary>
-public sealed class FakeClaude
+public sealed class FakeClaude : ILanguageModel
 {
     public List<(string System, string Schema, string Input)> Questions { get; } = new();
 
     public Func<string, string, int, string> Answer { get; set; } = (_, _, _) => "{}";
+
+    public string Name => "fake";
+
+    public string? Unavailable => null;
 
     public Task<JsonElement> AskAsync(string system, string schema, string input, CancellationToken ct)
     {
@@ -225,7 +230,7 @@ public class DeckDesignerTests
                 ? Dimir.Deck(input, 24, ("Bolt", 2)).Replace("\"copies\":4", "\"copies\":5").Replace("\"cards\":[", "\"cards\":[{\"card\":\"c999\",\"copies\":2,\"roles\":[],\"why\":\"\"},")
                 : Dimir.Deck(input),
         };
-        var designer = new DeckDesigner(T.Index, T.Texts, claude.AskAsync);
+        var designer = new DeckDesigner(T.Index, T.Texts, claude);
         var deck = await designer.BuildAsync(new DeckRequest { Text = "control", Format = Format.Standard }, Dimir.Owned(T), CancellationToken.None);
 
         Assert.Equal(2, claude.Questions.Count);
@@ -252,7 +257,7 @@ public class DeckDesignerTests
     {
         // Both answers: 42 nonland copies with 24 lands, Bolt off the colors Claude gave, Wurm at 4 copies (one owned).
         var claude = new FakeClaude { Answer = (_, input, _) => Dimir.Deck(input, 24, ("Bolt", 2), ("Wurm", 4)) };
-        var deck = await new DeckDesigner(T.Index, T.Texts, claude.AskAsync).BuildAsync(new DeckRequest { Format = Format.Standard }, Dimir.Owned(T), CancellationToken.None);
+        var deck = await new DeckDesigner(T.Index, T.Texts, claude).BuildAsync(new DeckRequest { Format = Format.Standard }, Dimir.Owned(T), CancellationToken.None);
         Assert.Equal(2, claude.Questions.Count);
         Assert.Equal(60, deck.Cards.Sum(x => x.Copies));
         Assert.DoesNotContain(deck.Cards, x => x.Card.Name == "Bolt");
@@ -283,7 +288,7 @@ public class DeckDesignerTests
                     notes = Array.Empty<object>(),
                 }),
         };
-        var deck = await new DeckDesigner(T.Index, T.Texts, claude.AskAsync).BuildAsync(
+        var deck = await new DeckDesigner(T.Index, T.Texts, claude).BuildAsync(
             new DeckRequest { Format = Format.Standard, Colors = Color.U | Color.B, Budget = new WildcardBudget(0, 0, 2, 0) }, Dimir.Owned(T), CancellationToken.None);
         // Asked in its colors, the pool holds no red card at all.
         Assert.DoesNotContain("· Bolt", claude.Questions[0].Input);
@@ -321,7 +326,7 @@ public class DeckDesignerTests
             }),
         };
         var deck = new DeckSoFar { Cards = [(T["Opt"], 4), (T["Murder"], 4)], Pinned = ["Murder"], MaxCopies = 10 };
-        var changes = await new DeckDesigner(T.Index, T.Texts, claude.AskAsync).SuggestAsync(new DeckRequest { Format = Format.Standard }, deck, Dimir.Owned(T), CancellationToken.None);
+        var changes = await new DeckDesigner(T.Index, T.Texts, claude).SuggestAsync(new DeckRequest { Format = Format.Standard }, deck, Dimir.Owned(T), CancellationToken.None);
 
         var input = claude.Questions.Single().Input;
         Assert.Contains("no lands yet", input);
@@ -366,7 +371,7 @@ public class DeckDesignerTests
                 notes = Array.Empty<object>(),
             }),
         };
-        var changes = await new DeckDesigner(T.Index, T.Texts, claude.AskAsync).SuggestAsync(new DeckRequest(), new DeckSoFar { Cards = full, MaxCopies = 8 }, Dimir.Owned(T), CancellationToken.None);
+        var changes = await new DeckDesigner(T.Index, T.Texts, claude).SuggestAsync(new DeckRequest(), new DeckSoFar { Cards = full, MaxCopies = 8 }, Dimir.Owned(T), CancellationToken.None);
         Assert.Contains("The deck is full: 60 cards.", claude.Questions.Single().Input);
         Assert.Equal(0, changes.Free);
         Assert.Equal(["3 Terror", "2 Dismal Backwater"], changes.Changes.Select(c => $"{c.Copies} {c.Card.Name}"));
@@ -388,7 +393,7 @@ public class DeckDesignerTests
                 },
             }),
         };
-        var ideas = await new DeckDesigner(T.Index, T.Texts, claude.AskAsync).IdeasAsync(new DeckRequest { Format = Format.Standard }, Dimir.Owned(T), CancellationToken.None);
+        var ideas = await new DeckDesigner(T.Index, T.Texts, claude).IdeasAsync(new DeckRequest { Format = Format.Standard }, Dimir.Owned(T), CancellationToken.None);
         var idea = Assert.Single(ideas);
         Assert.Equal(("Dimir Terror", Color.U | Color.B, "control"), (idea.Name, idea.Colors, idea.Pace));
         Assert.Equal(["Terror", "Opt"], idea.KeyCards);

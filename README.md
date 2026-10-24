@@ -6,7 +6,7 @@ DeckBuilder builds decks with Claude from your own cards. You give it your colle
 (Archidekt, Moxfield, ManaBox, a simple `name,quantity` CSV or a plain "4 Lightning Bolt" list), or
 it reads your collection from MTG Arena running on the same PC. Then you say what you want in your own
 words ("UB control", "aggro", "a deck around Sheoldred"), or ask what your cards can build. Claude (through
-the Claude Code CLI on the server) reads the full rules text of every card you own that could go in the
+the Claude Code CLI or the Anthropic API, see [The language model](#the-language-model)) reads the full rules text of every card you own that could go in the
 deck and designs it: a plan, an engine of cards that make each other better, and what every deck needs
 around it. The app checks the deck against the rules, your collection and the mana, builds the mana base
 and sends the deck back to Claude once when the checks find problems. Basic lands are treated as unlimited.
@@ -139,7 +139,7 @@ tests/                     xUnit suites for Core, DataBuild, the Arena reader an
 ## Local development
 
 Requirements: .NET 10 SDK, Node.js LTS (22 or newer) and, for building decks, the Claude Code CLI signed in
-(`claude auth login`).
+(`claude auth login`) or an Anthropic API key ([The language model](#the-language-model)).
 
 ```bash
 # Run the API. Building it also builds the web app (npm ci + vite build) into its wwwroot.
@@ -148,7 +148,7 @@ Requirements: .NET 10 SDK, Node.js LTS (22 or newer) and, for building decks, th
 dotnet run --project src/DeckBuilder.Api
 #    -> http://localhost:5300
 
-# Tests (no Claude: the design tests answer with a stub)
+# Tests (no Claude: the design tests answer with a stub; one Anthropic API test runs only when ANTHROPIC_API_KEY is set)
 dotnet test
 cd src/DeckBuilder.Web && npm test
 ```
@@ -189,7 +189,8 @@ dotnet run --project src/DeckBuilder.Cli -- card "Blood Artist" --data artifacts
 list (MTG Arena's Export) or a file written by `--out` and suggests the next cards for it, or swaps when it
 is full (`--count` caps the copies brought in). `--format` is `standard|historic|timeless|pioneer|modern|legacy|vintage|pauper`
 (none: any card), `--colors` WUBRG letters (none: Claude chooses), `--budget` the wildcards
-`common,uncommon,rare,mythic`. `--model`, `--effort` and `--claude` pick the Claude CLI's model, effort and
+`common,uncommon,rare,mythic`. `--provider` picks the language model (`claude-code`, or `anthropic` with the key in
+`ANTHROPIC_API_KEY`), `--model` and `--effort` (default `xhigh`) its model and effort, `--claude` the Claude Code
 executable; `--trace <folder>` writes every question and answer; `--lang pl` writes the plan in Polish.
 
 ## API
@@ -228,13 +229,42 @@ is not set up on the server); a job ends `done` or `failed`. `refresh` asks agai
 Every `POST`, and the Arena read, needs the `X-Requested-With: XMLHttpRequest` header, the cross-site request forgery
 guard for cookie sessions.
 
-## Configuration
+## The language model
 
-The `Claude` section of the API settings (appsettings or `appsettings.Local.json`) sets the CLI: `Command`
-(default `claude` on PATH; a full path picks another install, e.g. the CLI of the Claude desktop app for newer
-models), `Model` (`opus`), `Effort` (`medium`), `TimeoutSeconds` (300 per question), `MaxConcurrent` (2 runs
-at a time), `DailyLimit` (30 new answers per user per day) and `Enabled`. The CLI must be signed in
-(`claude auth login`) as the user the API runs as; each question runs on that account.
+Every question to the model (Build, Suggest, What can I build?, How to play) goes through one interface,
+`ILanguageModel` in `DeckBuilder.Core/Llm`: a system prompt, a JSON schema and the input in, a JSON answer that
+follows the schema out. The designer, the API and the CLI ask through it, and a setting picks who answers:
+
+- **`claude-code`** (the default) runs the Claude Code CLI in print mode on the subscription it is signed in with
+  (`claude auth login`, as the user the API runs as): no tools, no MCP servers, no session kept, in an empty folder.
+- **`anthropic`** calls the Anthropic API (the Messages API) with an API key, billed to that key. Structured outputs
+  hold the answer to the schema, the answer is streamed, and a question the model's safety classifiers decline goes to
+  the model Anthropic recommends for it (server-side fallback).
+
+The `LanguageModel` section of the API settings (appsettings, `appsettings.Local.json`, or environment variables such
+as `LanguageModel__Provider`) sets it up:
+
+| Setting | Default | |
+|---|---|---|
+| `Provider` | `claude-code` | `claude-code` or `anthropic` |
+| `Model` | the provider's | `opus` for Claude Code, `claude-opus-5-5` for the Anthropic API |
+| `Effort` | `xhigh` | how hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max` |
+| `TimeoutSeconds` | 1200 | the longest one answer may take; at `xhigh` a deck takes minutes |
+| `Command` | `claude` | Claude Code: the executable on PATH, or a full path (e.g. the CLI of the Claude desktop app) |
+| `ApiKey` | | Anthropic API: the key, kept out of git (`appsettings.Local.json` or the environment); empty reads `ANTHROPIC_API_KEY` |
+| `MaxConcurrent` | 2 | questions asked at the same time, whichever provider answers |
+| `DailyLimit` | 30 | new answers per signed-in user per day |
+| `Enabled` | `true` | `false` turns building decks and the guide off |
+
+Stored answers are keyed by the provider, the model and the effort among the rest, so changing any of them writes new
+answers. The CLI takes the same choice as `--provider`, `--model`, `--effort` and `--claude`, with the API key from
+`ANTHROPIC_API_KEY`.
+
+**Another model** is one class and a setting: implement `ILanguageModel` (`Name`, part of the cache key; `Unavailable`,
+why it cannot be asked, or null; `AskAsync`, the JSON answer, or a `LanguageModelException`), build it from
+`LanguageModelOptions`, add its line to `LanguageModels` (`DeckBuilder.Core/Llm/LanguageModels.cs`) and set
+`LanguageModel:Provider` (or `--provider`) to its name. The prompts and schemas stay as they are, so the model must be
+able to answer in JSON that follows a JSON schema.
 
 ## Accounts: Google sign-in
 
@@ -277,7 +307,8 @@ The `Dockerfile` builds the web app in a Node stage and the API with it included
 start (or set `Index__Path`). Run behind HTTPS with `ForwardedHeaders__Enabled=true`, and provide the Google
 values as environment variables (`Authentication__Google__ClientId`,
 `Authentication__Google__ClientSecret`). The image does not include the Claude Code CLI: building decks
-needs it installed and signed in where the API runs (`Claude__Command`). For newer card data, delete
+needs it installed and signed in where the API runs (`LanguageModel__Command`), or the Anthropic API
+(`LanguageModel__Provider=anthropic` and `ANTHROPIC_API_KEY`). For newer card data, delete
 `/app/App_Data/index` and restart the container, which builds it again.
 
 ## Attribution

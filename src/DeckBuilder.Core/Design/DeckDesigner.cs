@@ -2,13 +2,11 @@ using System.Diagnostics;
 using System.Text.Json;
 using DeckBuilder.Core.Assembly;
 using DeckBuilder.Core.Index;
+using DeckBuilder.Core.Llm;
 using DeckBuilder.Core.Matching;
 using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Core.Design;
-
-/// <summary>One structured question to Claude: a system prompt, a JSON Schema for the answer, the input text.</summary>
-public delegate Task<JsonElement> AskClaude(string system, string schema, string input, CancellationToken ct);
 
 /// <summary>A built deck: all 60 cards, the plan Claude wrote for it, the copies to craft, and what the checks still find.</summary>
 public sealed class DesignedDeck
@@ -64,16 +62,16 @@ public sealed class DeckDesigner
 
     private readonly CardIndex _index;
     private readonly CardTexts _texts;
-    private readonly AskClaude _ask;
+    private readonly ILanguageModel _model;
     private readonly Action<string>? _progress;
     private readonly DeckLists _lists;
     private int _calls;
 
-    public DeckDesigner(CardIndex index, CardTexts texts, AskClaude ask, Action<string>? progress = null)
+    public DeckDesigner(CardIndex index, CardTexts texts, ILanguageModel model, Action<string>? progress = null)
     {
         _index = index;
         _texts = texts;
-        _ask = ask;
+        _model = model;
         _progress = progress;
         _lists = new DeckLists(index, texts);
     }
@@ -414,7 +412,7 @@ public sealed class DeckDesigner
     {
         _calls++;
         var watch = Stopwatch.StartNew();
-        var answer = await _ask(system, schema, input, ct);
+        var answer = await _model.AskAsync(system, schema, input, ct);
         Report($"  answered in {watch.Elapsed.TotalSeconds:0} s");
         return answer;
     }

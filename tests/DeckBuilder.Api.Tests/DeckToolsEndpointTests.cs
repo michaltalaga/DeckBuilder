@@ -3,9 +3,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
-using DeckBuilder.Api.Ai;
 using DeckBuilder.Api.Data;
 using DeckBuilder.Contracts;
+using DeckBuilder.Core.Llm;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -16,13 +16,15 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace DeckBuilder.Api.Tests;
 
 /// <summary>Answers like Claude would, from a function of the question; counts the calls.</summary>
-public sealed class FakeClaude : IClaude
+public sealed class FakeClaude : ILanguageModel
 {
     private int _calls;
 
     public bool Available { get; set; } = true;
 
-    public string Model => "fake/low";
+    public string? Unavailable => Available ? null : "off";
+
+    public string Name => "fake/low";
 
     public int Calls => _calls;
 
@@ -49,8 +51,8 @@ public sealed class ClaudeApiFactory : IndexedApiFactory
 
     protected override void ConfigureTestServices(IServiceCollection services)
     {
-        services.RemoveAll<IClaude>();
-        services.AddSingleton<IClaude>(Claude);
+        services.RemoveAll<ILanguageModel>();
+        services.AddSingleton<ILanguageModel>(Claude);
     }
 }
 

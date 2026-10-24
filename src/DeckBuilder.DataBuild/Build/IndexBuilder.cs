@@ -16,7 +16,18 @@ public sealed class BuildOptions
     /// <summary>Optional local bulk files (tests, offline builds): type → path.</summary>
     public Dictionary<string, string>? LocalBulkFiles { get; init; }
     public string? ScryfallUpdatedAt { get; init; }
+    /// <summary>Told how the build goes: the bulk file's bytes as it downloads, then that the index is being built.</summary>
+    public Action<BuildProgress>? Progress { get; init; }
 }
+
+public enum BuildStep
+{
+    Download,
+    Index,
+}
+
+/// <summary>The step a build is at; while downloading, the bytes received so far and the file's size in the Scryfall listing.</summary>
+public sealed record BuildProgress(BuildStep Step, long Bytes = 0, long TotalBytes = 0);
 
 public sealed class BuildReport
 {
@@ -62,10 +73,13 @@ public sealed class IndexBuilder
             using var http = new HttpClient();
             var client = new ScryfallBulkClient(http, _options.CacheDir, _log);
             var listing = _options.Offline ? null : await client.TryGetListingAsync(ct);
-            var cards = await client.EnsureAsync("default_cards", listing, _options.Force, _options.Offline, ct);
+            var size = listing?.Data.FirstOrDefault(d => d.Type == "default_cards")?.CompressedSize ?? 0;
+            Action<long>? downloaded = _options.Progress is { } progress ? bytes => progress(new BuildProgress(BuildStep.Download, bytes, size)) : null;
+            var cards = await client.EnsureAsync("default_cards", listing, _options.Force, _options.Offline, ct, downloaded);
             cardsPath = cards.Path;
             updatedAt = cards.UpdatedAt;
         }
+        _options.Progress?.Invoke(new BuildProgress(BuildStep.Index));
 
         var processor = new CardProcessor();
         await foreach (var card in JsonlReader.ReadAsync(cardsPath, ScryfallJsonContext.Default.ScryfallCard, ct))

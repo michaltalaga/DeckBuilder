@@ -12,7 +12,7 @@ TestResults/
 *.suo
 .claude/settings.local.json
 
-# Generated card index (built by `deckbuilder data build`, deployed by CI)
+# The API's data: database, and the card index it builds on its first start
 src/DeckBuilder.Api/App_Data/
 
 # Local Scryfall bulk cache

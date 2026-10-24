@@ -19,7 +19,14 @@ public static class CardEndpoints
             host.Manifest?.ScryfallUpdatedAt ?? "",
             host.Index?.Cards.Length ?? 0,
             providers.Enabled,
-            claude.Available)));
+            claude.Available,
+            host.Build)));
+
+        // The setup screen's "Try again" after a failed build of the index (no internet, say).
+        app.MapPost("/api/index/build", (IndexHost host) => host.StartBuild()
+            ? Results.Accepted(value: host.Build)
+            : Results.Problem(statusCode: StatusCodes.Status409Conflict, title: host.IsReady ? "The card index is loaded." : host.Error))
+            .AddEndpointFilter<RequireXhrHeaderFilter>();
 
         // The lookup: export rows in, the matching cards (as an index slice) and the match report out.
         app.MapPost("/api/cards/resolve", (ResolveRequest request, IndexHost host) =>

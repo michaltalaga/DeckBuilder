@@ -1,6 +1,6 @@
 # DeckBuilder API + web app in one container.
-# The card index is not baked in: build it (dotnet run --project src/DeckBuilder.Cli -- data build --out ./index)
-# and mount it at /app/App_Data/index, or copy it into the image with a COPY line.
+# The card index is not baked in: on its first start the API downloads Scryfall's card data and builds the index
+# into the /app/App_Data volume (the container needs internet access then).
 
 FROM node:22-alpine AS web
 WORKDIR /web

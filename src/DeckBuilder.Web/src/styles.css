@@ -328,6 +328,65 @@ code {
   width: min(320px, 80vw);
 }
 
+/* First start: the server downloads the card data and builds the card index */
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, 100%);
+  text-align: left;
+}
+
+.setup-title {
+  font-size: 1.1rem;
+  text-align: center;
+}
+
+.setup-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-steps li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.setup-steps li::before {
+  content: "○";
+  flex: none;
+  width: 1.2em;
+}
+
+.setup-steps li.setup-step-current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.setup-steps li.setup-step-current::before {
+  content: "●";
+  color: var(--primary);
+}
+
+.setup-steps li.setup-step-done::before {
+  content: "✓";
+  color: var(--success);
+}
+
+.setup-label {
+  flex: 1;
+}
+
+.setup .gate-progress {
+  width: 100%;
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;

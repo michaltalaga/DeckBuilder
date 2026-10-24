@@ -33,7 +33,9 @@ to any deck: game plan, key cards, synergies, mulligans, turn by turn, rules tip
   or a chosen subset. A physical copy lives in exactly one collection, so a card in two collections
   counts twice; "all collections" leaves wishlists out. Cards are stored by canonical name and
   quantity. Anonymous visitors build from a paste the same way.
-- **The card index is built offline** by `deckbuilder data build` from Scryfall bulk data: one
+- **The API builds the card index on its first start** from Scryfall's bulk card data (about 80 MB to
+  download, then half a minute of work, while the web app shows the progress); `deckbuilder data build` builds
+  the same index by hand. It holds one
   canonical printing per playable card with its legality, the MTG Arena card ids and rarity, and the rules
   text (`texts.json.gz`, read by the API when Claude needs it). Export rows are matched by MTG Arena card id or by
   name: a set code, collector number or Scryfall id does not pick a printing, so images and exports show the
@@ -140,10 +142,9 @@ Requirements: .NET 10 SDK, Node.js LTS (22 or newer) and, for building decks, th
 (`claude auth login`).
 
 ```bash
-# 1. Build the card index (downloads ~85 MB from Scryfall on first run, cached in .cache/scryfall)
-dotnet run --project src/DeckBuilder.Cli -- data build --out src/DeckBuilder.Api/App_Data/index
-
-# 2. Run the API. Building it also builds the web app (npm ci + vite build) into its wwwroot.
+# Run the API. Building it also builds the web app (npm ci + vite build) into its wwwroot.
+# The first start downloads Scryfall's card data and builds the card index into App_Data/index (a minute or two;
+# the page shows the progress); later starts load it in a second or two.
 dotnet run --project src/DeckBuilder.Api
 #    -> http://localhost:5300
 
@@ -154,8 +155,10 @@ cd src/DeckBuilder.Web && npm test
 
 In Visual Studio open `DeckBuilder.slnx`, set `DeckBuilder.Api` as the startup project and press
 Ctrl+F5 with the `http` profile. The API looks for the index in `Index:Path`, then `App_Data/index`,
-then `artifacts/data` at the repository root (the CLI's default output), so `--out artifacts/data`
-works too. If you run the `https` profile, make sure the development certificate Kestrel serves is
+then `artifacts/data` at the repository root (the CLI's default output). When it finds none it builds one into
+`Index:Path`, else `App_Data/index` (`Index:Build=false` turns that off; `Index:BulkFile` builds from a Scryfall
+default-cards file on disk instead of downloading). For newer card data, delete the index folder and restart, or
+run `data build`. If you run the `https` profile, make sure the development certificate Kestrel serves is
 trusted (`dotnet dev-certs https --clean` then `dotnet dev-certs https --trust`): browsers do not
 cache anything from an origin with a certificate error.
 
@@ -170,7 +173,9 @@ The web build is incremental: the API's MSBuild target reruns `vite build` only 
 `src/DeckBuilder.Web` changed. Skip it with `-p:SkipSpaBuild=true` when a prebuilt `dist` was
 copied into `wwwroot` already.
 
-The CLI builds decks the way the app does. Without `--collection` it reads MTG Arena running on this PC:
+The CLI builds decks the way the app does, from the card index in `--data` (default `artifacts/data`, which `data build`
+writes; `--data src/DeckBuilder.Api/App_Data/index` uses the one the API built). Without `--collection` it reads MTG
+Arena running on this PC:
 
 ```bash
 dotnet run --project src/DeckBuilder.Cli -- build "UB control" --format standard --data artifacts/data
@@ -191,7 +196,8 @@ executable; `--trace <folder>` writes every question and answer; `--lang pl` wri
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/status` | Index version, card count, configured sign-in providers, whether Claude is set up |
+| `GET /api/status` | Index version, card count, configured sign-in providers, whether Claude is set up; while the server builds its index on a first start, the step, bytes downloaded and any error (`build`) |
+| `POST /api/index/build` | Starts that build again after it failed |
 | `POST /api/decks/analyze` | `{ text, provider?, lang? }` or `{ collectionIds, … }` → what the cards of the source matched |
 | `POST /api/decks/build` | Source plus `request`, `format?`, `colors?`, `budget?` → the deck Claude built (60 cards, plan, crafting swaps, fixes), or a job id |
 | `POST /api/decks/suggest` | Source plus `cards`, `pinned`, `plan?`, `colors?`, `budget?`, `maxCopies`, `request?` → the checked changes (free slots first, then swaps) and the plan after them, or a job id |
@@ -267,12 +273,12 @@ Schema changes: edit the entities, then `dotnet ef migrations add <Name> --proje
 ## Deployment
 
 The `Dockerfile` builds the web app in a Node stage and the API with it included. Mount
-`/app/App_Data` for the database and put the built index at `/app/App_Data/index` (or set
-`Index__Path`). Run behind HTTPS with `ForwardedHeaders__Enabled=true`, and provide the Google
+`/app/App_Data` for the database and the card index, which the API builds at `/app/App_Data/index` on its first
+start (or set `Index__Path`). Run behind HTTPS with `ForwardedHeaders__Enabled=true`, and provide the Google
 values as environment variables (`Authentication__Google__ClientId`,
 `Authentication__Google__ClientSecret`). The image does not include the Claude Code CLI: building decks
-needs it installed and signed in where the API runs (`Claude__Command`). Refresh the index by running `data build` again and
-restarting the container; the weekly refresh can be a cron job.
+needs it installed and signed in where the API runs (`Claude__Command`). For newer card data, delete
+`/app/App_Data/index` and restart the container, which builds it again.
 
 ## Attribution
 

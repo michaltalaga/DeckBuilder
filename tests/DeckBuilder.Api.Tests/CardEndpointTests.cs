@@ -72,7 +72,7 @@ public class IndexedApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.ConfigureTestServices(ConfigureTestServices);
     }
 
-    private static string FindFixtures()
+    internal static string FindFixtures()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
@@ -213,5 +213,61 @@ public class NoIndexTests
         Assert.NotNull(status);
         // The plain factory does not configure Index:Path; whether an index is found depends on the dev folders next to the repo.
         if (!status.IndexReady) Assert.Contains("data build", status.IndexError);
+    }
+}
+
+/// <summary>A server that starts without an index builds one, here from the fixture cards instead of Scryfall's download.</summary>
+public sealed class FirstStartBuildTests : IDisposable
+{
+    private readonly string _indexDir = Path.Combine(Path.GetTempPath(), "deckbuilder-first-start-" + Guid.NewGuid().ToString("N"));
+    private readonly ApiFactory _factory = new();
+
+    [Fact]
+    public async Task BuildsTheIndexWhenThereIsNone()
+    {
+        using var factory = Server(Path.Combine(IndexedApiFactory.FindFixtures(), "mini-default-cards.jsonl"));
+        using var client = factory.CreateClient();
+        var status = await WaitAsync(client, s => s.IndexReady || s.Build?.Error is not null);
+        Assert.True(status.IndexReady, status.Build?.Error ?? status.IndexError);
+        Assert.Null(status.Build);
+        Assert.True(status.CardCount > 0);
+        Assert.True(File.Exists(Path.Combine(_indexDir, "manifest.json")));
+        Assert.False(Directory.Exists(Path.Combine(_indexDir, "scryfall-cache")));
+    }
+
+    [Fact]
+    public async Task AFailedBuildCanStartAgain()
+    {
+        using var factory = Server(Path.Combine(_indexDir, "missing.jsonl"));
+        using var client = factory.CreateClient();
+        var status = await WaitAsync(client, s => s.Build?.Error is not null);
+        Assert.False(status.IndexReady);
+        client.DefaultRequestHeaders.Add("X-Requested-With", "XMLHttpRequest");
+        using var again = await client.PostAsync("/api/index/build", null);
+        Assert.Equal(HttpStatusCode.Accepted, again.StatusCode);
+    }
+
+    private WebApplicationFactory<Program> Server(string bulkFile) => _factory.WithWebHostBuilder(builder =>
+    {
+        builder.UseSetting("Index:Build", "true");
+        builder.UseSetting("Index:Path", _indexDir);
+        builder.UseSetting("Index:BulkFile", bulkFile);
+    });
+
+    private static async Task<StatusDto> WaitAsync(HttpClient client, Func<StatusDto, bool> done)
+    {
+        for (var i = 0; i < 300; i++)
+        {
+            var status = await client.GetFromJsonAsync("/api/status", ContractsJsonContext.Default.StatusDto);
+            if (status is not null && done(status)) return status;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException("The index build did not finish.");
+    }
+
+    public void Dispose()
+    {
+        _factory.Dispose();
+        try { Directory.Delete(_indexDir, recursive: true); } catch (IOException) { }
     }
 }

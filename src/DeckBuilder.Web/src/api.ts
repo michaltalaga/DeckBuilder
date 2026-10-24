@@ -19,6 +19,7 @@ import type {
   IdeasRequest,
   IdeasResponse,
   ImportMode,
+  IndexBuildDto,
   ImportResult,
   MoveCardResult,
   OwnedCard,
@@ -75,6 +76,11 @@ export async function getStatus(): Promise<StatusDto | null> {
   } catch {
     return null;
   }
+}
+
+/** Starts the server's build of the card index again after it failed. */
+export function buildIndex(): Promise<IndexBuildDto> {
+  return send<IndexBuildDto>('POST', '/api/index/build');
 }
 
 export async function getMe(): Promise<UserInfo | null> {

@@ -17,6 +17,7 @@ import type {
   ImportResult,
   MoveCardResult,
   ParsedDeckDto,
+  StatusDto,
   WildcardsDto,
 } from './types';
 
@@ -57,16 +58,8 @@ export async function start(): Promise<void> {
   ]);
   setState({ lang: lang === 'pl' ? 'pl' : 'en', format: format || null, scope: scope ?? 'all' });
 
-  const status = await api.getStatus();
-  if (!status) {
-    setState({ startupError: 'unreachable' });
-    return;
-  }
-  setState({ status, authAvailable: status.providers.length > 0, ready: status.indexReady });
-  if (!status.indexReady) {
-    setState({ startupError: status.indexError ?? 'index' });
-    return;
-  }
+  const status = await waitForIndex();
+  if (!status) return;
 
   if (status.providers.length > 0) await refreshUser();
   await loadCustomDecks();
@@ -83,6 +76,39 @@ export async function start(): Promise<void> {
     const provider = await storage.getString(storage.keys.provider);
     await runAnalysis({ kind: 'text', text, provider: provider === 'auto' ? null : provider }, { persist: false, useCache: true });
   }
+}
+
+/**
+ * The API's status once its card index is loaded. On a first start the server builds the index from Scryfall's card data; the
+ * setup screen shows that from the status polled here. Null when the server is unreachable, the build failed or there is no index.
+ */
+async function waitForIndex(): Promise<StatusDto | null> {
+  for (;;) {
+    const status = await api.getStatus();
+    if (!status) {
+      setState({ startupError: 'unreachable' });
+      return null;
+    }
+    setState({ status, authAvailable: status.providers.length > 0, ready: status.indexReady });
+    if (status.indexReady) return status;
+    if (!status.build || status.build.error) {
+      setState({ startupError: status.build?.error ?? status.indexError ?? 'index' });
+      return null;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+/** The startup screen's Try again: after a failed build of the card index it starts the build again, then starts over. */
+export async function retryStart(): Promise<void> {
+  if (getState().status?.build?.error) {
+    try {
+      await api.buildIndex();
+    } catch {
+      // start() reads the status, which says what is wrong
+    }
+  }
+  await start();
 }
 
 function sourceFields(source: Source): Pick<AnalyzeRequest, 'text' | 'provider' | 'collectionIds'> {

@@ -12,7 +12,14 @@ public sealed record StatusDto(
     string ScryfallUpdatedAt,
     int CardCount,
     IReadOnlyList<string> Providers,
-    bool Ai = false);
+    bool Ai = false,
+    IndexBuildDto? Build = null);
+
+/// <summary>
+/// The build of the card index the server runs when it starts without one: its step ("download", then "build"), the bytes of
+/// Scryfall's card data received so far and their total size, and the error when it failed (then it can be started again).
+/// </summary>
+public sealed record IndexBuildDto(string Step, long Bytes, long TotalBytes, string? Error = null);
 
 public sealed record UserInfo(string Id, string Name, string? Email, string? AvatarUrl, string Provider);
 

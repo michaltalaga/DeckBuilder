@@ -41,7 +41,8 @@ public sealed class ScryfallBulkClient
     }
 
     /// <summary>Returns the cached or freshly downloaded file for a bulk type.</summary>
-    public async Task<BulkFile> EnsureAsync(string type, BulkDataList? listing, bool force, bool offline, CancellationToken ct)
+    /// <param name="downloaded">Called with the bytes received so far while the file downloads.</param>
+    public async Task<BulkFile> EnsureAsync(string type, BulkDataList? listing, bool force, bool offline, CancellationToken ct, Action<long>? downloaded = null)
     {
         Directory.CreateDirectory(_cacheDir);
         var path = Path.Combine(_cacheDir, type + ".jsonl.gz");
@@ -57,8 +58,9 @@ public sealed class ScryfallBulkClient
                 _log.WriteLine($"{type}: using cached file ({cachedStamp})");
                 return new BulkFile(type, path, cachedStamp);
             }
-            throw new InvalidOperationException(offline
-                ? $"{type}: no cached bulk file in {_cacheDir} and offline mode is on."
+            if (offline) throw new InvalidOperationException($"{type}: no cached bulk file in {_cacheDir} and offline mode is on.");
+            throw new InvalidOperationException(listing is null
+                ? "Scryfall could not be reached to download the card data."
                 : $"{type}: not present in the Scryfall bulk listing.");
         }
 
@@ -84,7 +86,15 @@ public sealed class ScryfallBulkClient
         await using (var response = await _http.GetStreamAsync(uri, ct))
         await using (var file = File.Create(temp))
         {
-            await response.CopyToAsync(file, ct);
+            var buffer = new byte[1 << 16];
+            long received = 0;
+            int read;
+            while ((read = await response.ReadAsync(buffer, ct)) > 0)
+            {
+                await file.WriteAsync(buffer.AsMemory(0, read), ct);
+                received += read;
+                downloaded?.Invoke(received);
+            }
         }
         File.Move(temp, path, overwrite: true);
         await File.WriteAllTextAsync(stampPath, item.UpdatedAt, ct);

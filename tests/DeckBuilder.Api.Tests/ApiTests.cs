@@ -26,6 +26,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Development");
         builder.UseSetting("ConnectionStrings:Default", $"Data Source={_dbPath}");
+        // Without an index the API would download Scryfall's card data and build one.
+        builder.UseSetting("Index:Build", "false");
         builder.UseSetting("Authentication:Google:ClientId", WithGoogle ? "test-client-id" : "");
         builder.UseSetting("Authentication:Google:ClientSecret", WithGoogle ? "test-client-secret" : "");
         builder.ConfigureServices(services =>

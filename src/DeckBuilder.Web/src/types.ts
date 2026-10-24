@@ -9,6 +9,16 @@ export interface StatusDto {
   providers: string[];
   /** Whether Claude (the Claude Code CLI) is set up on the server: building, suggesting and the guide. */
   ai?: boolean;
+  /** The server building its card index because it started without one (first start). */
+  build?: IndexBuildDto | null;
+}
+
+/** Downloading Scryfall's card data (bytes so far of the total), then building the index; error when it failed. */
+export interface IndexBuildDto {
+  step: 'download' | 'build';
+  bytes: number;
+  totalBytes: number;
+  error?: string | null;
 }
 
 export interface UserInfo {

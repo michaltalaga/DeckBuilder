@@ -32,9 +32,11 @@ builder.Services.AddSingleton<AiJobs>();
 builder.Services.AddSingleton<IArenaCollectionSource, ArenaCollectionSource>();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.TypeInfoResolverChain.Insert(0, ContractsJsonContext.Default));
 
-// Authentication: cookie session, external providers configured in appsettings / user secrets.
+// Authentication: cookie session, external providers configured in appsettings / user secrets. Without any, requests from
+// this machine are the built-in local account.
 var providers = ExternalProviders.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(providers);
+var localAccount = LocalAccount.IsOn(builder.Configuration, providers);
 var authentication = builder.Services
     .AddAuthentication(options => options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -96,7 +98,9 @@ var app = builder.Build();
 SqliteStorage.EnsureDirectory(connectionString);
 using (var scope = app.Services.CreateScope())
 {
-    scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    db.Database.Migrate();
+    if (localAccount) await LocalAccount.EnsureUserAsync(db);
 }
 
 if (app.Configuration.GetValue<bool>("ForwardedHeaders:Enabled")) app.UseForwardedHeaders();
@@ -120,6 +124,7 @@ var spaFiles = new StaticFileOptions
 app.UseStaticFiles(spaFiles);
 
 app.UseAuthentication();
+if (localAccount) app.UseLocalAccount();
 app.UseAuthorization();
 
 app.MapAuthEndpoints();

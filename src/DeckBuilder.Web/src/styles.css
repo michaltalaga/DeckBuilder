@@ -1124,10 +1124,10 @@ a.btn {
   border-radius: 14px;
 }
 
-/* Three equal actions under a collection's name: icon over label on phones, one row of buttons from 600px */
+/* Four equal actions under a collection's name: two by two, icon over label, on phones; one row of buttons from 600px */
 .action-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -2017,6 +2017,37 @@ fieldset.field > legend {
 
 .saved-deck .muted.small {
   margin-left: auto;
+}
+
+/* The deck Claude is building, in the list until it is kept */
+.pending-deck {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 12px;
+  border: 1px dashed var(--primary);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.pending-deck > .icon {
+  flex: none;
+  color: var(--primary);
+}
+
+.pending-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* A way to make a deck that this server does not offer (Claude is not set up) */
+.list-row:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 /* A deck built card by card */

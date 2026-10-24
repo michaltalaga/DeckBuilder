@@ -171,7 +171,7 @@ export function loginUrl(provider: string, returnUrl: string): string {
   return `/auth/login/${encodeURIComponent(provider)}?returnUrl=${encodeURIComponent(returnUrl)}`;
 }
 
-// Collections (signed-in users only; the API answers 401 otherwise).
+// Collections (users only, the local account too; the API answers 401 otherwise).
 
 export function listCollections(): Promise<CollectionSummary[]> {
   return getJson<CollectionSummary[]>('/api/collections');

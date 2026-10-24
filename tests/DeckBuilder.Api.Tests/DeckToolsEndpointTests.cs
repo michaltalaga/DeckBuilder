@@ -304,7 +304,12 @@ public class DeckToolsEndpointTests : IClassFixture<ClaudeApiFactory>
     public async Task SignedInUsersKeepDecksWithTheirPlans()
     {
         await _factory.EnsureTestUserAsync();
-        using (var anonymous = Client())
+        // Without sign-in, this machine keeps decks in the local account; another machine is anonymous and keeps them on its device.
+        using (var local = Client())
+        using (var mine = await local.GetAsync("/api/custom-decks"))
+            Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        using (var remote = _factory.FromAnotherMachine())
+        using (var anonymous = remote.CreateClient())
         using (var denied = await anonymous.GetAsync("/api/custom-decks"))
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
 

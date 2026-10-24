@@ -3,7 +3,6 @@ using System.Net.Http.Json;
 using DeckBuilder.Api.Engine;
 using DeckBuilder.ArenaReader;
 using DeckBuilder.Contracts;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -24,20 +23,6 @@ public class ArenaEndpointTests : IClassFixture<IndexedApiFactory>
     private sealed class FakeArena(ArenaReadResult result) : IArenaCollectionSource
     {
         public ArenaReadResult Read() => result;
-    }
-
-    /// <summary>Requests appear to come from another machine.</summary>
-    private sealed class RemoteClient : IStartupFilter
-    {
-        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
-        {
-            app.Use((context, nextMiddleware) =>
-            {
-                context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.7");
-                return nextMiddleware(context);
-            });
-            next(app);
-        };
     }
 
     private WebApplicationFactory<Program> WithArena(ArenaReadResult result, bool remote = false)
@@ -120,15 +105,32 @@ public class ArenaEndpointTests : IClassFixture<IndexedApiFactory>
     }
 
     [Fact]
-    public async Task SyncNeedsASignedInUserAndNothingIsReadForAnotherMachine()
+    public async Task WithoutSignInThisMachineSyncsACollectionOfTheLocalAccount()
     {
-        using var factory = WithArena(Cards((70001, 1)));
-        using var anonymous = Client(factory);
-        using var sync = await anonymous.PostAsync($"/api/collections/{Guid.NewGuid()}/arena", null);
+        using var factory = WithArena(NamedCards());
+        using var client = Client(factory);
+        using var created = await client.PostAsJsonAsync("/api/collections", new SaveCollectionRequest("MTG Arena", null), ContractsJsonContext.Default.SaveCollectionRequest);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var collection = (await created.Content.ReadFromJsonAsync(ContractsJsonContext.Default.CollectionSummary))!;
+
+        using var synced = await client.PostAsync($"/api/collections/{collection.Id}/arena", null);
+        Assert.Equal(HttpStatusCode.OK, synced.StatusCode);
+        var result = await synced.Content.ReadFromJsonAsync(ContractsJsonContext.Default.ImportResult);
+        Assert.Equal((3, 6), (result!.Collection.CardCount, result.Collection.CopyCount));
+
+        var list = await client.GetFromJsonAsync("/api/collections", ContractsJsonContext.Default.IReadOnlyListCollectionSummary);
+        Assert.Equal(6, Assert.Single(list!, c => c.Id == collection.Id).CopyCount);
+    }
+
+    [Fact]
+    public async Task SyncNeedsAnAccountAndNothingIsReadForAnotherMachine()
+    {
+        // A server without sign-in has an account for its own machine only.
+        using var factory = WithArena(Cards((70001, 1)), remote: true);
+        using var remote = Client(factory);
+        using var sync = await remote.PostAsync($"/api/collections/{Guid.NewGuid()}/arena", null);
         Assert.Equal(HttpStatusCode.Unauthorized, sync.StatusCode);
 
-        using var remoteFactory = WithArena(Cards((70001, 1)), remote: true);
-        using var remote = Client(remoteFactory);
         using var response = await remote.GetAsync("/api/arena/collection");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
         Assert.Equal("arena-unsupported", (await response.Content.ReadFromJsonAsync<ProblemDetails>())?.Title);

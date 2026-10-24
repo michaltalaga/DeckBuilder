@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using DeckBuilder.Api.Auth;
 using DeckBuilder.Api.Data;
 using DeckBuilder.Core.Design;
 using DeckBuilder.Core.Llm;
@@ -66,10 +67,13 @@ public sealed class AiJobs
         return await db.AiAnswers.AsNoTracking().FirstOrDefaultAsync(a => a.Key == key, ct);
     }
 
-    /// <summary>Whether the user may have one more answer written today; anonymous use (a server without sign-in) has no limit.</summary>
+    /// <summary>
+    /// Whether the user may have one more answer written today. Use without sign-in has no limit: anonymous on a server without
+    /// sign-in, or the local account of the machine the server runs on.
+    /// </summary>
     public async Task<bool> UnderLimitAsync(Guid? userId, CancellationToken ct)
     {
-        if (userId is not { } id || _options.DailyLimit <= 0) return true;
+        if (userId is not { } id || id == LocalAccount.UserId || _options.DailyLimit <= 0) return true;
         var since = DateTime.UtcNow.AddDays(-1);
         using var scope = _scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();

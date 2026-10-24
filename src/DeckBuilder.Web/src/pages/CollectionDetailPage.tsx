@@ -17,6 +17,7 @@ import {
   type ColorFilter,
 } from '../collection';
 import AddCardsSheet from '../components/AddCardsSheet';
+import ArenaSyncSheet from '../components/ArenaSyncSheet';
 import CollectionCardSheet from '../components/CollectionCardSheet';
 import CollectionFormSheet from '../components/CollectionFormSheet';
 import { Icon, kindIcon } from '../components/Icons';
@@ -33,7 +34,7 @@ import { useAppState } from '../store';
 import type { CollectionCard } from '../types';
 import { useCollectionEditor } from '../useCollectionEditor';
 
-type SheetName = 'add' | 'import' | 'edit' | 'delete' | null;
+type SheetName = 'add' | 'import' | 'sync' | 'edit' | 'delete' | null;
 
 const views = ['list', 'grid'] as const;
 
@@ -198,9 +199,10 @@ export default function CollectionDetailPage() {
     }
   }
 
+  /** Claude builds a deck from this collection: the Decks page opens with its request box. */
   function showDecks() {
     void setScope([id]);
-    navigate('/decks');
+    navigate('/decks', { state: { add: 'claude' } });
   }
 
   const menu: MenuItem[] = [{ label: t('collection.edit'), icon: 'edit', onSelect: () => setSheet('edit') }];
@@ -245,7 +247,11 @@ export default function CollectionDetailPage() {
           <h2 className="subtitle">{t('collection.empty.title')}</h2>
           <p className="muted">{t('collection.empty.text')}</p>
           <div className="wrap gap-2 center mt-2">
-            <button type="button" className="btn btn-filled" onClick={() => setSheet('import')}>
+            <button type="button" className="btn btn-filled" onClick={() => setSheet('sync')}>
+              <Icon name="gamepad" size={18} />
+              {t('collection.arena.sync')}
+            </button>
+            <button type="button" className="btn btn-outlined" onClick={() => setSheet('import')}>
               <Icon name="upload" size={18} />
               {t('collection.empty.import')}
             </button>
@@ -265,6 +271,10 @@ export default function CollectionDetailPage() {
             <button type="button" className="action-btn" onClick={() => setSheet('import')}>
               <Icon name="upload" size={20} />
               {t('collection.import')}
+            </button>
+            <button type="button" className="action-btn" onClick={() => setSheet('sync')}>
+              <Icon name="gamepad" size={20} />
+              {t('collection.arena.sync')}
             </button>
             <button type="button" className="action-btn" onClick={showDecks}>
               <Icon name="decks" size={20} />
@@ -426,6 +436,7 @@ export default function CollectionDetailPage() {
         onImport={() => setSheet('import')}
       />
       <ImportSheet open={sheet === 'import'} editor={editor} onClose={() => setSheet(null)} />
+      <ArenaSyncSheet open={sheet === 'sync'} editor={editor} onClose={() => setSheet(null)} />
       <CollectionFormSheet
         open={sheet === 'edit'}
         title={t('collection.edit')}

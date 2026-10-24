@@ -2,12 +2,15 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using DeckBuilder.Api.Ai;
 using DeckBuilder.Api.Auth;
 using DeckBuilder.Api.Data;
 using DeckBuilder.Contracts;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -15,12 +18,17 @@ using Microsoft.Extensions.Options;
 
 namespace DeckBuilder.Api.Tests;
 
-/// <summary>Boots the API against a throw-away SQLite file; optional fake Google credentials and a test sign-in scheme.</summary>
+/// <summary>
+/// Boots the API against a throw-away SQLite file; optional fake Google credentials and a test sign-in scheme. Without Google, the test
+/// client's requests (it has no remote address: this machine) are the local account unless <see cref="WithoutLocalAccount"/>.
+/// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), "deckbuilder-api-" + Guid.NewGuid().ToString("N") + ".db");
 
     public bool WithGoogle { get; init; }
+
+    public bool WithoutLocalAccount { get; init; }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -30,6 +38,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Index:Build", "false");
         builder.UseSetting("Authentication:Google:ClientId", WithGoogle ? "test-client-id" : "");
         builder.UseSetting("Authentication:Google:ClientSecret", WithGoogle ? "test-client-secret" : "");
+        if (WithoutLocalAccount) builder.UseSetting("Authentication:LocalAccount", "false");
         builder.ConfigureServices(services =>
         {
             services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
@@ -65,12 +74,33 @@ public sealed class TestAuthHandler : AuthenticationHandler<AuthenticationScheme
     }
 }
 
+/// <summary>Requests appear to come from another machine.</summary>
+public sealed class RemoteClient : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        app.Use((context, nextMiddleware) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.7");
+            return nextMiddleware(context);
+        });
+        next(app);
+    };
+}
+
+public static class TestServers
+{
+    /// <summary>The same server, every request coming from another machine.</summary>
+    public static WebApplicationFactory<Program> FromAnotherMachine(this WebApplicationFactory<Program> factory)
+        => factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<IStartupFilter>(new RemoteClient())));
+}
+
 public class AuthEndpointTests
 {
     [Fact]
     public async Task MeIsEmptyWhenAnonymous()
     {
-        using var factory = new ApiFactory();
+        using var factory = new ApiFactory { WithGoogle = true };
         using var client = factory.CreateClient();
         using var response = await client.GetAsync("/api/me");
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
@@ -153,6 +183,64 @@ public class AuthEndpointTests
 
         using var api = await client.GetAsync("/api/no-such-thing");
         Assert.Equal(HttpStatusCode.NotFound, api.StatusCode);
+    }
+}
+
+public class LocalAccountTests
+{
+    private static async Task<UserInfo?> MeAsync(WebApplicationFactory<Program> factory)
+    {
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/me");
+        return response.StatusCode == HttpStatusCode.NoContent ? null : await response.Content.ReadFromJsonAsync<UserInfo>();
+    }
+
+    [Fact]
+    public async Task WithoutSignInThisMachineIsTheLocalAccount()
+    {
+        using var factory = new ApiFactory();
+        var me = await MeAsync(factory);
+        Assert.NotNull(me);
+        Assert.Equal((LocalAccount.UserId.ToString(), LocalAccount.Provider), (me.Id, me.Provider));
+
+        // Its row exists from the start: collections and decks belong to a user.
+        using var scope = factory.Services.CreateScope();
+        Assert.True(await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.AnyAsync(u => u.Id == LocalAccount.UserId));
+    }
+
+    [Fact]
+    public async Task AnotherMachineStaysAnonymous()
+    {
+        using var factory = new ApiFactory();
+        using var remote = factory.FromAnotherMachine();
+        Assert.Null(await MeAsync(remote));
+    }
+
+    [Fact]
+    public async Task SignInOrTheSettingTurnsTheLocalAccountOff()
+    {
+        using (var withGoogle = new ApiFactory { WithGoogle = true })
+            Assert.Null(await MeAsync(withGoogle));
+        using (var turnedOff = new ApiFactory { WithoutLocalAccount = true })
+            Assert.Null(await MeAsync(turnedOff));
+    }
+
+    [Fact]
+    public async Task TheLocalAccountHasNoDailyLimitOfClaudeAnswers()
+    {
+        using var factory = new ApiFactory();
+        using var limited = factory.WithWebHostBuilder(builder => builder.UseSetting("Claude:DailyLimit", "1"));
+        var someone = Guid.NewGuid();
+        using (var scope = limited.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            foreach (var (key, user) in new[] { ("local", LocalAccount.UserId), ("someone", someone) })
+                db.AiAnswers.Add(new AiAnswer { Key = key, Kind = "ideas", UserId = user, Json = "{}", CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        var jobs = limited.Services.GetRequiredService<AiJobs>();
+        Assert.True(await jobs.UnderLimitAsync(LocalAccount.UserId, CancellationToken.None));
+        Assert.False(await jobs.UnderLimitAsync(someone, CancellationToken.None));
     }
 }
 

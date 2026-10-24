@@ -7,7 +7,10 @@ using DeckBuilder.Core.Model;
 
 namespace DeckBuilder.Api.Engine;
 
-/// <summary>Collections of a signed-in user, plus the card name search used when adding cards by hand.</summary>
+/// <summary>
+/// Collections of a signed-in user, or of the local account on a server without sign-in, plus the card name search used when adding
+/// cards by hand.
+/// </summary>
 public static class CollectionEndpoints
 {
     public const int MaxNameLength = 100;

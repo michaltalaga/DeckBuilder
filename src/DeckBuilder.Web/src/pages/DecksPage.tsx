@@ -1,19 +1,24 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
-import { askIdeas, buildWithClaude, cancelBuild, createCustomDeck, moreIdeas, refreshAnalysisIfStale, setScope, signIn, toast, type BuildAsk } from '../actions';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import { askIdeas, buildWithClaude, cancelBuild, createCustomDeck, dismissToast, moreIdeas, refreshAnalysisIfStale, setScope, signIn, toast, type BuildAsk } from '../actions';
 import BudgetPicker, { readBudget, writeBudget } from '../components/BudgetPicker';
 import { CardList } from '../components/CardPreview';
 import ColorPips from '../components/ColorPips';
 import DeckImportSheet from '../components/DeckImportSheet';
 import FormatSelect from '../components/FormatSelect';
-import { Icon } from '../components/Icons';
+import { Icon, type IconName } from '../components/Icons';
+import Sheet from '../components/Sheet';
 import { Alert, Chip, Paper, Progress } from '../components/Ui';
 import { colorCode, deckColors, type DeckColor } from '../decks';
 import { isArenaFormat, noWildcards } from '../deckTools';
-import { formatAgo, useT } from '../i18n';
+import { formatAgo, useT, type Translate } from '../i18n';
 import { getState, hasCollection, scopeIds, useAppState } from '../store';
 import type { DeckIdeaDto, WildcardsDto } from '../types';
 
+/** A way to make a deck, as the Add deck sheet offers them. */
+type Way = 'claude' | 'import' | 'empty';
+
+/** The collections Claude builds from: all of them, or the ones picked. */
 function ScopeBar() {
   const s = useAppState();
   const t = useT();
@@ -47,20 +52,12 @@ function ScopeBar() {
           {c.name}
         </button>
       ))}
-      {s.source?.kind === 'text' && (
-        <span className="row gap-2">
-          <span className="muted small">{t('decks.scope.quick')}</span>
-          <button type="button" className="btn btn-text btn-small" onClick={() => void setScope(s.scope)}>
-            {t('decks.scope.use')}
-          </button>
-        </span>
-      )}
     </div>
   );
 }
 
 /** Why Claude did not answer, in words: a status the server gave, or an error it reported. */
-function refusal(t: (key: string, ...args: (string | number)[]) => string, status: string): string {
+function refusal(t: Translate, status: string): string {
   if (status === 'unavailable') return t('ai.unavailable');
   if (status === 'limit') return t('ai.limit');
   if (status === 'signin') return t('ai.signin');
@@ -69,7 +66,7 @@ function refusal(t: (key: string, ...args: (string | number)[]) => string, statu
 }
 
 /** The request box: a deck in the player's own words, its format, colors and wildcards; Build, or ask what the cards can build. */
-function BuildBox({ onBuilt }: { onBuilt: (id: string) => void }) {
+function BuildBox({ onBuild }: { onBuild: (ask: BuildAsk) => void }) {
   const s = useAppState();
   const t = useT();
   const [request, setRequest] = useState('');
@@ -82,19 +79,13 @@ function BuildBox({ onBuilt }: { onBuilt: (id: string) => void }) {
     setColors((current) => (current.includes(c) ? current.filter((x) => x !== c) : [...current, c]));
   }
 
-  async function build(ask: BuildAsk, refresh = false) {
-    if (arena) writeBudget(ask.budget);
-    const id = await buildWithClaude(ask, refresh);
-    if (id) onBuilt(id);
+  function build() {
+    if (arena) writeBudget(budget);
+    onBuild({ request: request.trim(), format: s.format, colors: colorCode(colors), budget: arena ? budget : noWildcards });
   }
 
-  const ask = (): BuildAsk => ({ request: request.trim(), format: s.format, colors: colorCode(colors), budget: arena ? budget : noWildcards });
-
   return (
-    <Paper className="build-box">
-      <h2 className="subtitle">
-        <Icon name="sparkle" size={18} /> {t('build.claude.title')}
-      </h2>
+    <>
       <p className="muted small mb-2">{t('build.claude.help')}</p>
       <textarea
         className="textarea build-request"
@@ -107,7 +98,7 @@ function BuildBox({ onBuilt }: { onBuilt: (id: string) => void }) {
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && ready && !s.designing) {
             e.preventDefault();
-            void build(ask());
+            build();
           }
         }}
       />
@@ -136,7 +127,7 @@ function BuildBox({ onBuilt }: { onBuilt: (id: string) => void }) {
       </div>
       {arena && <BudgetPicker value={budget} onChange={setBudget} />}
       <div className="row gap-2 wrap">
-        <button type="button" className="btn btn-filled" disabled={!ready || s.designing !== null} onClick={() => void build(ask())}>
+        <button type="button" className="btn btn-filled" disabled={!ready || s.designing !== null} onClick={build}>
           <Icon name="sparkle" size={18} />
           {t('build.claude.run')}
         </button>
@@ -168,7 +159,7 @@ function BuildBox({ onBuilt }: { onBuilt: (id: string) => void }) {
           )}
         </Alert>
       )}
-    </Paper>
+    </>
   );
 }
 
@@ -178,7 +169,7 @@ function Ideas({ onBuild }: { onBuild: (idea: DeckIdeaDto) => void }) {
   const t = useT();
   if (!s.ideas && !s.ideasPending && !s.ideasError) return null;
   return (
-    <section className="mb-3">
+    <section className="mt-3">
       <div className="row gap-2 mb-1">
         <div className="overline grow">{t('ideas.title')}</div>
         {s.ideas && !s.ideasPending && (
@@ -221,89 +212,14 @@ function Ideas({ onBuild }: { onBuild: (idea: DeckIdeaDto) => void }) {
   );
 }
 
-/** The decks the user keeps, newest first, and the buttons that start one by hand or from a pasted list. */
-function DeckList() {
-  const s = useAppState();
-  const t = useT();
-  const navigate = useNavigate();
-  const [importing, setImporting] = useState(false);
-  const decks = Object.values(s.custom ?? {}).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  async function start() {
-    try {
-      const id = await createCustomDeck({ name: t('build.newname', decks.length + 1) });
-      navigate(`/my-decks/${id}`);
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), 'error');
-    }
-  }
-  return (
-    <>
-      <div className="row gap-2 mb-1 mt-3">
-        <div className="overline grow">
-          {t('build.mine')} ({decks.length})
-        </div>
-        <button type="button" className="btn btn-outlined btn-small" onClick={() => setImporting(true)}>
-          <Icon name="paste" size={16} />
-          {t('build.import')}
-        </button>
-        <button type="button" className="btn btn-outlined btn-small" onClick={() => void start()}>
-          <Icon name="plus" size={16} />
-          {t('build.new')}
-        </button>
-      </div>
-      <DeckImportSheet
-        open={importing}
-        name={t('build.newname', decks.length + 1)}
-        onClose={() => setImporting(false)}
-        onImported={(id) => {
-          setImporting(false);
-          navigate(`/my-decks/${id}`);
-        }}
-      />
-      {!s.user && s.authAvailable && <p className="muted small mb-1">{t('build.device')}</p>}
-      {decks.length === 0 && <p className="muted small mb-3">{t('build.none')}</p>}
-      {decks.map((d) => {
-        const copies = d.cards.reduce((n, c) => n + c.copies, 0);
-        return (
-          <button key={d.id} type="button" className="saved-deck" onClick={() => navigate(`/my-decks/${d.id}`)}>
-            <span className="saved-deck-name">{d.name}</span>
-            {d.colors && <ColorPips colors={d.colors} />}
-            {d.plan?.pace && <span className="muted small">{t('guide.pace.' + d.plan.pace)}</span>}
-            <span className="muted small">
-              {t('build.cards', copies)} · {formatAgo(s.lang, d.updatedAt)}
-            </span>
-            <Icon name="chevron" size={18} className="muted" />
-          </button>
-        );
-      })}
-    </>
-  );
-}
-
-export default function DecksPage() {
+/** Claude builds a deck: the collections it builds from, the request box, and the deck ideas of the cards. */
+function ClaudeSheet({ open, onClose, onBuild, onBuildIdea }: { open: boolean; onClose: () => void; onBuild: (ask: BuildAsk) => void; onBuildIdea: (idea: DeckIdeaDto) => void }) {
   const s = useAppState();
   const t = useT();
   const navigate = useNavigate();
   const hasCollections = s.user !== null && (s.collections?.length ?? 0) > 0;
-
-  useEffect(() => {
-    void refreshAnalysisIfStale();
-  }, []);
-
-  function built(id: string) {
-    toast(t('build.claude.done', getState().custom?.[id]?.name ?? ''), 'success');
-    navigate(`/my-decks/${id}`);
-  }
-
-  async function buildIdea(idea: DeckIdeaDto) {
-    const budget = isArenaFormat(s.format) ? readBudget() : noWildcards;
-    const id = await buildWithClaude({ request: idea.request, format: s.format, colors: colorCode(idea.colors), budget, label: idea.name });
-    if (id) navigate(`/my-decks/${id}`);
-  }
-
   return (
-    <>
-      <h1 className="title">{t('decks.title')}</h1>
+    <Sheet open={open} onClose={onClose} title={t('build.claude.title')} className="sheet-tall">
       <ScopeBar />
       {s.status?.ai === false && (
         <Alert severity="info" className="mb-2">
@@ -321,9 +237,184 @@ export default function DecksPage() {
           )}
         </Paper>
       )}
-      {hasCollection(s) && <BuildBox onBuilt={built} />}
-      {hasCollection(s) && <Ideas onBuild={(idea) => void buildIdea(idea)} />}
-      <DeckList />
+      {hasCollection(s) && <BuildBox onBuild={onBuild} />}
+      {hasCollection(s) && <Ideas onBuild={onBuildIdea} />}
+    </Sheet>
+  );
+}
+
+/** The ways to make a deck: Claude builds one from a request, a deck list is pasted, or an empty deck is filled by hand. */
+function AddDeckSheet({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (way: Way) => void }) {
+  const s = useAppState();
+  const t = useT();
+  const noClaude = s.status?.ai === false;
+  const ways: { way: Way; icon: IconName; hint: string; disabled?: boolean }[] = [
+    { way: 'claude', icon: 'sparkle', hint: noClaude ? t('ai.unavailable') : t('decks.add.claude.hint'), disabled: noClaude },
+    { way: 'import', icon: 'paste', hint: t('decks.add.import.hint') },
+    { way: 'empty', icon: 'plus', hint: t('decks.add.empty.hint') },
+  ];
+  return (
+    <Sheet open={open} onClose={onClose} title={t('decks.add.title')}>
+      {ways.map((w) => (
+        <button key={w.way} type="button" className="list-row" disabled={w.disabled} onClick={() => onPick(w.way)}>
+          <span className="kind-avatar" aria-hidden="true">
+            <Icon name={w.icon} size={20} />
+          </span>
+          <span className="list-main">
+            <span className="list-title">{t('decks.add.' + w.way)}</span>
+            <span className="muted small">{w.hint}</span>
+          </span>
+          <Icon name="chevron" className="muted" />
+        </button>
+      ))}
+    </Sheet>
+  );
+}
+
+/** The deck Claude is building, in the list until it is kept. */
+function PendingDeck() {
+  const s = useAppState();
+  const t = useT();
+  if (!s.designing) return null;
+  return (
+    <div className="pending-deck" role="status">
+      <Icon name="sparkle" size={18} />
+      <span className="pending-main">
+        <span className="saved-deck-name">{s.designing.label || t('build.claude.title')}</span>
+        <span className="muted small">{t('build.claude.pending')}</span>
+        <Progress className="mt-1" />
+      </span>
+      <button type="button" className="btn btn-text btn-small" onClick={cancelBuild}>
+        {t('collection.cancel')}
+      </button>
+    </div>
+  );
+}
+
+/** The decks the user keeps, newest first, and Add deck: Claude builds one, a deck list is imported, or one is started by hand. */
+export default function DecksPage() {
+  const s = useAppState();
+  const t = useT();
+  const navigate = useNavigate();
+  const location = useLocation();
+  // A collection's "Build decks" opens Claude's sheet straight away.
+  const [adding, setAdding] = useState<Way | 'choose' | null>(() => ((location.state as { add?: string } | null)?.add === 'claude' ? 'claude' : null));
+  // Whether the player still looks at Claude's sheet: a deck built then opens; otherwise a toast says it is ready.
+  const watching = useRef(false);
+  const decks = Object.values(s.custom ?? {}).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  useEffect(() => {
+    void refreshAnalysisIfStale();
+    // The request to open Claude's sheet is spent: a reload does not open it again.
+    if (location.state) navigate(location.pathname, { replace: true, state: null });
+  }, []);
+
+  useEffect(() => {
+    watching.current = adding === 'claude';
+    return () => {
+      watching.current = false;
+    };
+  }, [adding]);
+
+  /** Claude builds a deck and it is kept; the player may have left the sheet or the page meanwhile. */
+  async function build(ask: BuildAsk) {
+    const id = await buildWithClaude(ask);
+    if (!id) {
+      const error = getState().designError;
+      if (error && !watching.current) toast(refusal(t, error), 'warning');
+      return;
+    }
+    const done = t('build.claude.done', getState().custom?.[id]?.name ?? '');
+    if (watching.current) {
+      setAdding(null);
+      toast(done, 'success');
+      navigate(`/my-decks/${id}`);
+      return;
+    }
+    toast(done, 'success', {
+      label: t('build.claude.open'),
+      run: () => {
+        dismissToast();
+        navigate(`/my-decks/${id}`);
+      },
+    });
+  }
+
+  function buildIdea(idea: DeckIdeaDto) {
+    const budget = isArenaFormat(s.format) ? readBudget() : noWildcards;
+    void build({ request: idea.request, format: s.format, colors: colorCode(idea.colors), budget, label: idea.name });
+  }
+
+  async function startEmpty() {
+    setAdding(null);
+    try {
+      const id = await createCustomDeck({ name: t('build.newname', decks.length + 1) });
+      navigate(`/my-decks/${id}`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error');
+    }
+  }
+
+  const addButton = (className?: string) => (
+    <button type="button" className={`btn btn-filled${className ? ` ${className}` : ''}`} onClick={() => setAdding('choose')}>
+      <Icon name="plus" size={18} />
+      {t('decks.add')}
+    </button>
+  );
+
+  return (
+    <>
+      <div className="page-head">
+        <div className="page-head-main">
+          <h1 className="title m-0">{t('decks.title')}</h1>
+          {decks.length > 0 && <p className="muted small m-0">{t('count.decks', decks.length)}</p>}
+        </div>
+        {(decks.length > 0 || s.designing) && addButton()}
+      </div>
+      {!s.user && s.authAvailable && <p className="muted small mb-2">{t('build.device')}</p>}
+      <PendingDeck />
+
+      {s.custom === null ? (
+        <Progress className="mt-3" />
+      ) : decks.length === 0 ? (
+        !s.designing && (
+          <div className="empty">
+            <span className="empty-icon">
+              <Icon name="decks" size={32} />
+            </span>
+            <h2 className="subtitle">{t('decks.none.title')}</h2>
+            <p className="muted">{t('decks.none.text')}</p>
+            {addButton('mt-2')}
+          </div>
+        )
+      ) : (
+        decks.map((d) => {
+          const copies = d.cards.reduce((n, c) => n + c.copies, 0);
+          return (
+            <button key={d.id} type="button" className="saved-deck" onClick={() => navigate(`/my-decks/${d.id}`)}>
+              <span className="saved-deck-name">{d.name}</span>
+              {d.colors && <ColorPips colors={d.colors} />}
+              {d.plan?.pace && <span className="muted small">{t('guide.pace.' + d.plan.pace)}</span>}
+              <span className="muted small">
+                {t('build.cards', copies)} · {formatAgo(s.lang, d.updatedAt)}
+              </span>
+              <Icon name="chevron" size={18} className="muted" />
+            </button>
+          );
+        })
+      )}
+
+      <AddDeckSheet open={adding === 'choose'} onClose={() => setAdding(null)} onPick={(way) => (way === 'empty' ? void startEmpty() : setAdding(way))} />
+      <ClaudeSheet open={adding === 'claude'} onClose={() => setAdding(null)} onBuild={(ask) => void build(ask)} onBuildIdea={buildIdea} />
+      <DeckImportSheet
+        open={adding === 'import'}
+        name={t('build.newname', decks.length + 1)}
+        onClose={() => setAdding(null)}
+        onImported={(id) => {
+          setAdding(null);
+          navigate(`/my-decks/${id}`);
+        }}
+      />
     </>
   );
 }

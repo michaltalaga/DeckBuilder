@@ -58,19 +58,21 @@ export async function start(): Promise<void> {
   ]);
   setState({ lang: lang === 'pl' ? 'pl' : 'en', format: format || null, scope: scope ?? 'all' });
 
-  const status = await waitForIndex();
-  if (!status) return;
+  if (!(await waitForIndex())) return;
 
-  if (status.providers.length > 0) await refreshUser();
-  await loadCustomDecks();
+  // Signed in, or the local account a server without sign-in gives its own machine. The pages show collections or the quick import
+  // by it, so it is known before they render.
+  await refreshUser();
+  setState({ ready: true });
   if (getState().user) {
+    await moveDeviceDecks();
+    await loadCustomDecks();
     await loadCollections();
-    if (scopeIds(getState()).length > 0) {
-      await analyzeScope();
-      return;
-    }
+    if (scopeIds(getState()).length > 0) await analyzeScope();
+    return;
   }
 
+  await loadCustomDecks();
   const text = await storage.getString(storage.keys.text);
   if (text) {
     const provider = await storage.getString(storage.keys.provider);
@@ -89,7 +91,7 @@ async function waitForIndex(): Promise<StatusDto | null> {
       setState({ startupError: 'unreachable' });
       return null;
     }
-    setState({ status, authAvailable: status.providers.length > 0, ready: status.indexReady });
+    setState({ status, authAvailable: status.providers.length > 0 });
     if (status.indexReady) return status;
     if (!status.build || status.build.error) {
       setState({ startupError: status.build?.error ?? status.indexError ?? 'index' });
@@ -327,7 +329,7 @@ export function moreIdeas(): Promise<void> {
   return askIdeas(ideasAsked.format, ideasAsked.colors, true);
 }
 
-// The decks the user keeps: on the server when signed in, on this device otherwise.
+// The decks the user keeps: on the server for a user (the local account too), on this device otherwise.
 
 /** The decks of the device, kept for a user who is not signed in. */
 async function deviceDecks(): Promise<CustomDeckDto[]> {
@@ -454,18 +456,29 @@ export async function ensureCustomDeck(id: string): Promise<DeckDto | null> {
   }
 }
 
-/** Decks kept on this device move to the account on sign-in: they were the user's all along. */
+/**
+ * Decks kept on this device move to the account (on sign-in, and on a start with a user, the local account too): they were the
+ * user's all along. Two tabs starting at once take turns, so the second finds nothing left to move.
+ */
 async function moveDeviceDecks(): Promise<void> {
+  if ('locks' in navigator) await navigator.locks.request('deckbuilder.decks.device', moveDeviceDecksNow);
+  else await moveDeviceDecksNow();
+}
+
+/** The one changed last moves last, so it stays first in the list; a deck that cannot move stays here for the next try. */
+async function moveDeviceDecksNow(): Promise<void> {
   const list = await deviceDecks();
   if (list.length === 0) return;
-  for (const d of list) {
+  const left: CustomDeckDto[] = [];
+  for (const d of [...list].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
     try {
       await api.createCustomDeck({ name: d.name, colors: d.colors, format: d.format ?? null, cards: d.cards, pinned: d.pinned, plan: d.plan ?? null });
     } catch {
-      return;
+      left.push(d);
     }
   }
-  await storage.remove(storage.keys.decks);
+  if (left.length === 0) await storage.remove(storage.keys.decks);
+  else await storage.setJson(storage.keys.decks, left);
 }
 
 // Account
@@ -485,6 +498,8 @@ export async function signIn(returnUrl: string): Promise<void> {
   if (getState().user) {
     await moveDeviceDecks();
     await Promise.all([loadCollections(), loadCustomDecks()]);
+    // The quick import is for visitors: a user builds from their collections.
+    if (getState().source?.kind === 'text') setState({ source: null, analysis: null, customDecks: {}, ideas: null, ideasError: null });
     if (scopeIds(getState()).length > 0) await analyzeScope();
   }
 }

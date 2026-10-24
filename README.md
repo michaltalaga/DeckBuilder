@@ -25,14 +25,16 @@ to any deck: game plan, key cards, synergies, mulligans, turn by turn, rules tip
   once at startup) and the rules text next to it, matches collections against it, runs the Claude questions
   as jobs and checks every answer. It also hosts the web app on the same origin and handles Google sign-in
   with a SQLite database (EF Core, code-first, migrations).
-- **Collections are piles of cards.** A signed-in user keeps any number of collections (a built
-  deck, a binder, a trade box, a wishlist), imports into each one (export files or pasted lists;
-  add to the cards or replace them) or syncs one from MTG Arena, adds cards by name, browses them as a list or as
+- **Collections are piles of cards.** A user (signed in, or the local account of a server without
+  sign-in, see below) keeps any number of collections (the MTG Arena collection, a built deck, a binder,
+  a trade box, a wishlist), syncs one with MTG Arena from its page, imports into each one (export files
+  or pasted lists; add to the cards or replace them), adds cards by name, browses them as a list or as
   card images with search, color and type filters and sorting, changes copies, moves copies to
   another collection, exports a collection as a list or CSV, and builds decks from all collections
   or a chosen subset. A physical copy lives in exactly one collection, so a card in two collections
   counts twice; "all collections" leaves wishlists out. Cards are stored by canonical name and
-  quantity. Anonymous visitors build from a paste the same way.
+  quantity. Visitors without an account build from a paste or an MTG Arena read that is not saved
+  (the quick import); a user only builds from collections.
 - **The API builds the card index on its first start** from Scryfall's bulk card data (about 80 MB to
   download, then half a minute of work, while the web app shows the progress); `deckbuilder data build` builds
   the same index by hand. It holds one
@@ -88,9 +90,14 @@ other deck builder.
 
 ### Decks in the app
 
+- **The Decks page** lists your decks, newest first; with none it says so. **Add deck** offers the ways to make
+  one: **Build with Claude** (a request in your words, the format, colors and wildcards, or **What can I build?** and
+  its ideas, from the collections picked under "Build from"), **Import a deck list**, or **Start an empty deck**. A
+  deck Claude is still building stays in the list until it is kept; the page can be left meanwhile. A collection's
+  **Build decks** opens Build with Claude for that collection.
 - **Your decks**: every deck built, imported or started by hand is kept with its plan (once Claude wrote one): on the server for a
-  signed-in user (`/api/custom-decks`), on the device otherwise (IndexedDB). Decks kept on a device move to
-  the account on sign-in.
+  user (`/api/custom-decks`), on the device otherwise (IndexedDB). Decks kept on a device move to
+  the account on sign-in, and whenever the app starts with an account (the local account too).
 - **A deck from nothing**: start an empty deck, pick its format and colors, add cards by name (each is
   pinned: suggestions never cut it), and ask Claude for the next cards — five, ten, or as many as fit, and
   in your words what should change. Searching offers a page of 100 hits at a time as rows or card images,
@@ -117,9 +124,10 @@ after an Arena update that moves them it reports the collection as unreadable in
 `LiveArenaTests` checks the real client whenever Arena is running.
 
 The API reads Arena only for requests from its own machine, so this works when the app runs on the
-PC you play on: `POST /api/collections/{id}/arena` replaces a collection's cards with the Arena
-collection, and `GET /api/arena/collection` returns it as compact `{"source":"mtga",…}` JSON for the
-quick import. Arena card ids map to cards through Scryfall's `arena_id`, stored in
+PC you play on. **Sync with MTG Arena** is one of a collection's main actions (and the first offer of an
+empty one): `POST /api/collections/{id}/arena` replaces the collection's cards with the Arena collection,
+so the app asks first when the collection has cards. `GET /api/arena/collection` returns it as compact
+`{"source":"mtga",…}` JSON for the quick import. Arena card ids map to cards through Scryfall's `arena_id`, stored in
 `arena-ids.bin`; Alchemy "A-" rebalances map to their paper card. The compact JSON can also be pasted
 or given to the CLI as `--collection`.
 
@@ -207,9 +215,9 @@ executable; `--trace <folder>` writes every question and answer; `--lang pl` wri
 | `GET /api/ai/jobs/{id}` | A Claude job: running, done (with its deck, changes, ideas or guide) or failed |
 | `POST /api/decks/complete` | Source plus `colors`, `cards` and `plan?` → the deck with owned copies, curve, sources and checks; a mana base fills it first unless `lands: false` |
 | `POST /api/decks/parse` | A pasted deck list → its cards, the sideboard left out and the lines that matched no card |
-| `GET/POST /api/custom-decks`, `PUT/DELETE /api/custom-decks/{id}` | The signed-in user's decks: name, colors, format, cards, pinned cards, plan |
+| `GET/POST /api/custom-decks`, `PUT/DELETE /api/custom-decks/{id}` | The user's decks: name, colors, format, cards, pinned cards, plan |
 | `GET /api/arena/collection` | The collection of MTG Arena running on the API's machine as compact Arena JSON; otherwise 422 `arena-not-running`, `arena-not-ready`, `arena-unsupported` or `arena-unreadable` |
-| `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/{id}` | The signed-in user's collections (name, kind, counts; `GET {id}` also the cards with mana cost, type, colors and images) |
+| `GET/POST /api/collections`, `GET/PUT/DELETE /api/collections/{id}` | The user's collections (name, kind, counts; `GET {id}` also the cards with mana cost, type, colors and images) |
 | `POST /api/collections/{id}/import` | `{ text, provider?, mode: replace\|merge }` → report plus the updated collection |
 | `POST /api/collections/{id}/arena` | Replaces the collection's cards with the MTG Arena collection → report plus the updated collection |
 | `POST /api/collections/{id}/cards` | `{ name, quantity }` → adds copies of a card found by name |
@@ -219,9 +227,9 @@ executable; `--trace <folder>` writes every question and answer; `--lang pl` wri
 | `GET /api/cards/image?name=` | Redirect to a card's normal-size image on Scryfall's CDN (`back=true` for the back face), for previews of names in text |
 | `GET /api/cards/search?q=` | Cards whose name, type line or rules text holds every word of the query (anywhere inside a word): exact name first, then name matches, then text matches; most played first. `owned=true` searches only the signed-in user's own cards (wishlists aside) and gives the copies they have; `format=` keeps to what that format allows; `limit`/`offset` page through the matches, and the reply says how many there are |
 | `POST /api/cards/resolve` | Lookup only: rows in, the matching cards as an index slice out |
-| `GET /api/me`, `/auth/login/google`, `POST /auth/logout` | Account |
+| `GET /api/me`, `/auth/login/google`, `POST /auth/logout` | Account: the signed-in user, or the local account (`provider: "local"`); 204 for a visitor |
 
-The source is `text` (collection text, with `provider?`) or the signed-in user's `collectionIds`. The Claude
+The source is `text` (collection text, with `provider?`) or the user's `collectionIds`. The Claude
 endpoints answer with `status`: `ready` (the answer is in the reply), `running` (poll the job), `signin`
 (the server has sign-in and the user is out), `limit` (the daily limit is reached) or `unavailable` (Claude
 is not set up on the server); a job ends `done` or `failed`. `refresh` asks again even when an answer is stored.
@@ -253,7 +261,7 @@ as `LanguageModel__Provider`) sets it up:
 | `Command` | `claude` | Claude Code: the executable on PATH, or a full path (e.g. the CLI of the Claude desktop app) |
 | `ApiKey` | | Anthropic API: the key, kept out of git (`appsettings.Local.json` or the environment); empty reads `ANTHROPIC_API_KEY` |
 | `MaxConcurrent` | 2 | questions asked at the same time, whichever provider answers |
-| `DailyLimit` | 30 | new answers per signed-in user per day |
+| `DailyLimit` | 30 | new answers per signed-in user per day; none for the local account |
 | `Enabled` | `true` | `false` turns building decks and the guide off |
 
 Stored answers are keyed by the provider, the model and the effort among the rest, so changing any of them writes new
@@ -266,14 +274,21 @@ why it cannot be asked, or null; `AskAsync`, the JSON answer, or a `LanguageMode
 `LanguageModel:Provider` (or `--provider`) to its name. The prompts and schemas stay as they are, so the model must be
 able to answer in JSON that follows a JSON schema.
 
-## Accounts: Google sign-in
+## Accounts: the local account, Google sign-in
 
+- **Without sign-in, the local account.** When no sign-in provider is configured, requests from the machine the
+  API runs on act as one built-in account (`LocalAccount`): collections, decks and the MTG Arena sync are kept in
+  the database as for a signed-in user, with no daily limit on Claude's answers. It is the rule the Arena reader
+  keeps: what is on this machine is for this machine. Requests from other machines stay visitors (the quick import,
+  decks on their device). Configuring Google turns it off, and so does `Authentication:LocalAccount=false`, which a
+  server behind a reverse proxy on its own machine needs (every request looks local there); the Docker image sets it.
+  Its collections and decks stay in the database when it is turned off, out of reach of the accounts that sign in.
 - Google sign-in through the ASP.NET Core Google handler, opened in a popup so the app keeps its
   state; a 30-day sliding cookie session (`SameSite=Lax`, HttpOnly).
 - SQLite via EF Core: POCO entities in `src/DeckBuilder.Api/Data/Entities.cs` (`User`,
   `ExternalLogin`, collections, decks, Claude's answers), migrations in `Data/Migrations`, applied at
   startup. Database file: `App_Data/deckbuilder.db` (`ConnectionStrings:Default`).
-- The app works anonymously; the account menu appears only when a provider is configured.
+- The account menu appears only when a provider is configured.
 
 Setup:
 
@@ -306,7 +321,8 @@ The `Dockerfile` builds the web app in a Node stage and the API with it included
 `/app/App_Data` for the database and the card index, which the API builds at `/app/App_Data/index` on its first
 start (or set `Index__Path`). Run behind HTTPS with `ForwardedHeaders__Enabled=true`, and provide the Google
 values as environment variables (`Authentication__Google__ClientId`,
-`Authentication__Google__ClientSecret`). The image does not include the Claude Code CLI: building decks
+`Authentication__Google__ClientSecret`). The image turns the local account off (`Authentication__LocalAccount=false`):
+nobody browses from inside the container, and forwarded headers could make a request look local. The image does not include the Claude Code CLI: building decks
 needs it installed and signed in where the API runs (`LanguageModel__Command`), or the Anthropic API
 (`LanguageModel__Provider=anthropic` and `ANTHROPIC_API_KEY`). For newer card data, delete
 `/app/App_Data/index` and restart the container, which builds it again.

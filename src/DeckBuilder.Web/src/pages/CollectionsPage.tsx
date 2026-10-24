@@ -96,7 +96,7 @@ export default function CollectionsPage() {
         {collections && collections.length > 0 && (
           <button type="button" className="btn btn-filled" onClick={() => setCreating(true)}>
             <Icon name="plus" size={18} />
-            {t('collections.new.short')}
+            {t('collections.add')}
           </button>
         )}
       </div>
@@ -112,7 +112,7 @@ export default function CollectionsPage() {
           <p className="muted">{t('collections.empty.text')}</p>
           <button type="button" className="btn btn-filled mt-2" onClick={() => setCreating(true)}>
             <Icon name="plus" size={18} />
-            {t('collections.empty.create')}
+            {t('collections.add')}
           </button>
         </div>
       ) : (
@@ -182,14 +182,6 @@ export default function CollectionsPage() {
             </Paper>
           )}
         </>
-      )}
-
-      {collections !== null && (
-        <details className="details mt-4">
-          <summary>{t('collections.quick')}</summary>
-          <p className="muted small mt-1 mb-3">{t('collections.quick.text')}</p>
-          <QuickImport intro={false} />
-        </details>
       )}
 
       <CollectionFormSheet open={creating} title={t('collections.new')} submitLabel={t('collections.create')} onSubmit={create} onClose={() => setCreating(false)} />

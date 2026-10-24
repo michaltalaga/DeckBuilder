@@ -47,9 +47,11 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
     }
 
     [Fact]
-    public async Task CollectionsRequireASignedInUser()
+    public async Task CollectionsNeedAnAccount()
     {
-        using var client = _factory.CreateClient();
+        // A server without sign-in has an account for its own machine only: a request from another one is anonymous.
+        using var remote = _factory.FromAnotherMachine();
+        using var client = remote.CreateClient();
         client.DefaultRequestHeaders.Add("X-Requested-With", "XMLHttpRequest");
         using var list = await client.GetAsync("/api/collections");
         Assert.Equal(HttpStatusCode.Unauthorized, list.StatusCode);
@@ -60,6 +62,22 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         using var analyze = await client.SendAsync(Json(HttpMethod.Post, "/api/decks/analyze",
             new AnalyzeRequest(null, null, "en", [Guid.NewGuid()]), ContractsJsonContext.Default.AnalyzeRequest));
         Assert.Equal(HttpStatusCode.Unauthorized, analyze.StatusCode);
+    }
+
+    [Fact]
+    public async Task WithoutSignInThisMachineKeepsCollectionsInTheLocalAccount()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Requested-With", "XMLHttpRequest");
+        var created = await CreateAsync(client, "Local binder");
+        Assert.Equal(4, (await ImportAsync(client, created.Id, "4 Lightning Bolt\n")).CopyCount);
+        var list = await client.GetFromJsonAsync("/api/collections", ContractsJsonContext.Default.IReadOnlyListCollectionSummary);
+        Assert.Equal(4, Assert.Single(list!, c => c.Id == created.Id).CopyCount);
+
+        // The local account's collections are its own: a signed-in user does not see them.
+        using var signedIn = await SignedInAsync();
+        var theirs = await signedIn.GetFromJsonAsync("/api/collections", ContractsJsonContext.Default.IReadOnlyListCollectionSummary);
+        Assert.DoesNotContain(theirs!, c => c.Id == created.Id);
     }
 
     [Fact]
@@ -304,7 +322,8 @@ public class CollectionEndpointTests : IClassFixture<IndexedApiFactory>
         Assert.Contains(every!.Cards, c => c.Name == "Wrath of God");
         Assert.All(every.Cards, c => Assert.Null(c.Owned));
 
-        using var anonymous = _factory.CreateClient();
+        using var remote = _factory.FromAnotherMachine();
+        using var anonymous = remote.CreateClient();
         using var refused = await anonymous.GetAsync("/api/cards/search?q=light&owned=true");
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
     }

@@ -20,6 +20,7 @@ WORKDIR /app
 COPY --from=build /app/publish .
 ENV ASPNETCORE_URLS=http://+:8080 \
     ForwardedHeaders__Enabled=true \
+    Authentication__LocalAccount=false \
     ConnectionStrings__Default="Data Source=/app/App_Data/deckbuilder.db" \
     Index__Path=/app/App_Data/index
 VOLUME ["/app/App_Data"]

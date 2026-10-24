@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Claims;
 using DeckBuilder.Api.Auth;
 using DeckBuilder.ArenaReader;
@@ -53,7 +52,7 @@ public static class ArenaEndpoints
     private static IResult? Read(HttpContext context, IArenaCollectionSource arena, ILogger logger, out ArenaReadResult read)
     {
         read = ArenaReadResult.Failed(ArenaReadStatus.NotSupported);
-        if (!IsLocal(context)) return Problem("arena-unsupported");
+        if (!LocalAccount.IsLocalRequest(context)) return Problem("arena-unsupported");
         var result = arena.Read();
         if (result.Status == ArenaReadStatus.Ok)
         {
@@ -70,10 +69,6 @@ public static class ArenaEndpoints
             _ => "arena-unreadable",
         });
     }
-
-    /// <summary>A request from this machine; the in-process test server has no remote address.</summary>
-    private static bool IsLocal(HttpContext context)
-        => context.Connection.RemoteIpAddress is not { } remote || IPAddress.IsLoopback(remote);
 
     private static IResult Problem(string code) => Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: code);
 }

@@ -34,6 +34,7 @@ export interface AppState {
   lang: Lang;
   format: string | null;
   theme: Theme;
+  /** Signed in, or the local account a server without sign-in gives its own machine (provider 'local'); null for a visitor. */
   user: UserInfo | null;
   authAvailable: boolean;
   offline: boolean;

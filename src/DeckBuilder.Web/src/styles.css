@@ -1993,6 +1993,34 @@ fieldset.field > legend {
   color: var(--primary);
 }
 
+/* Suggest: the player's comment on a change, and on all of them, for Claude to revise the suggestions with. */
+.swap-comment-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.8rem;
+  text-decoration: none;
+  vertical-align: middle;
+}
+
+.swap-comment-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.swap-comment {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+}
+
+.suggest-comments {
+  min-height: 3.2em;
+}
+
 .review {
   border-color: var(--primary);
 }

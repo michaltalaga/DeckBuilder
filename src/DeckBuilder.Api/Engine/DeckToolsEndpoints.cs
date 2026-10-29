@@ -29,8 +29,10 @@ public static class DeckToolsEndpoints
     public const int MaxChanges = 60;
     /// <summary>Characters of a request in the player's own words.</summary>
     public const int MaxRequestChars = 400;
-    /// <summary>Characters of a message to Claude about a deck (Ask).</summary>
+    /// <summary>Characters of a message to Claude about a deck (Ask), and of the player's comment on a round of suggestions.</summary>
     public const int MaxMessageChars = 1000;
+    /// <summary>Earlier rounds of suggestions sent back with the player's comments, the newest; older ones are dropped.</summary>
+    public const int MaxRounds = 20;
     /// <summary>Messages of a conversation kept with a deck, the newest; older ones are dropped.</summary>
     public const int MaxChatMessages = 200;
     /// <summary>Characters of one message's text kept.</summary>
@@ -68,7 +70,8 @@ public static class DeckToolsEndpoints
             return Results.Json(new DesignResponse(status, design, jobId), ContractsJsonContext.Default.DesignResponse);
         }).AddEndpointFilter<RequireXhrHeaderFilter>();
 
-        // Suggest and Improve: the next cards for a deck so far, or swaps for a full one, every one checked.
+        // Suggest and Improve: the next cards for a deck so far, or swaps for a full one, every one checked; with the earlier rounds the
+        // player commented on, the suggestions revised as the comments ask.
         app.MapPost("/api/decks/suggest", async (SuggestRequest request, ClaimsPrincipal user, IndexHost host, CollectionsService collections, ILanguageModel model, AiJobs jobs,
             ExternalProviders providers, CancellationToken ct) =>
         {
@@ -77,6 +80,8 @@ public static class DeckToolsEndpoints
             if (request.MaxCopies is < 1 or > MaxChanges) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"maxCopies: 1-{MaxChanges}.");
             var text = (request.Request ?? "").Trim();
             if (text.Length > MaxRequestChars) return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"request: at most {MaxRequestChars} characters.");
+            var (rounds, roundsError) = Rounds(request.Rounds);
+            if (rounds is null) return roundsError!;
             var (list, listError) = ParseList(host, request.Cards);
             if (list is null) return listError!;
             var (collection, error) = await SourceCollectionAsync(host, request.Text, request.Provider, request.CollectionIds, user, collections, ct);
@@ -90,10 +95,12 @@ public static class DeckToolsEndpoints
             var asked = new DeckRequest { Text = text, Format = format, Budget = Budget(request.Budget), Language = lang };
             var key = AiJobs.Key(DesignPrompts.Version, "suggest", model.Name, host.Manifest!.Version, DeckMapper.LangCode(lang), FormatKey(format), Colors.ToCode(deck.Colors),
                 BudgetKey(asked.Budget), request.MaxCopies.ToString(CultureInfo.InvariantCulture), text, ListKey(list), string.Join(',', pinned), PlanKey(plan), CollectionKey(collection));
+            // A revision is that question with the rounds the player commented on.
+            if (rounds.Count > 0) key = AiJobs.Key(key, RoundsKey(rounds));
             var (status, json, jobId) = await AnswerAsync(key, "suggest", request.Refresh, user, model, jobs, providers, ct, async token =>
             {
                 var designer = new DeckDesigner(host.Index!, await host.TextsAsync(), model);
-                var changes = await designer.SuggestAsync(asked, deck, collection, token);
+                var changes = await designer.SuggestAsync(asked, deck, collection, rounds, token);
                 return JsonSerializer.Serialize(DeckMapper.ToChanges(changes, DeckLists.Owned(collection)), ContractsJsonContext.Default.ChangesDto);
             });
             var result = json is null ? null : JsonSerializer.Deserialize(json, ContractsJsonContext.Default.ChangesDto);
@@ -460,8 +467,36 @@ public static class DeckToolsEndpoints
             .ToList();
 
     private static string ConversationKey(IEnumerable<ChatTurn> turns)
-        => string.Join('\u001e', turns.Select(t => (t.Player ? "player:" : "claude:") + t.Text + "\u001d" + string.Join(';', t.Proposed.Select(p =>
-            $"{p.Copies}x{p.Card}<{string.Join(',', p.Out.Select(o => $"{o.Copies}x{o.Card}"))}{(p.Made ? "+" : "")}"))));
+        => string.Join('\u001e', turns.Select(t => (t.Player ? "player:" : "claude:") + t.Text + "\u001d" + string.Join(';', t.Proposed.Select(ChangeKey))));
+
+    /// <summary>
+    /// The earlier rounds of suggestions as Claude reads them, the newest <see cref="MaxRounds"/>, each with the changes that name a card;
+    /// or why they cannot be read (a comment too long).
+    /// </summary>
+    private static (List<SuggestRound>? Rounds, IResult? Error) Rounds(IReadOnlyList<SuggestRoundDto>? rounds)
+    {
+        var result = new List<SuggestRound>();
+        foreach (var r in (rounds ?? []).Where(r => r is not null).TakeLast(MaxRounds))
+        {
+            var changes = (r.Changes ?? []).Where(c => c is not null).Take(MaxChanges).ToList();
+            var comment = (r.Comment ?? "").Trim();
+            if (comment.Length > MaxMessageChars || changes.Any(c => (c.Comment ?? "").Trim().Length > MaxRequestChars))
+                return (null, Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"comments: at most {MaxRequestChars} characters on a change, {MaxMessageChars} on a round."));
+            result.Add(new SuggestRound(
+                changes.Select(c => new ProposedChange((c.Card ?? "").Trim(), c.Copies, (c.Out ?? []).Where(o => o is { Copies: > 0 }).Select(o => ((o.Name ?? "").Trim(), o.Copies)).ToList(),
+                        c.Made, (c.Comment ?? "").Trim()))
+                    .Where(p => p.Card.Length > 0 && p.Copies > 0)
+                    .ToList(),
+                comment));
+        }
+        return (result, null);
+    }
+
+    /// <summary>The same comments on the same changes are the same revision.</summary>
+    private static string RoundsKey(IEnumerable<SuggestRound> rounds)
+        => string.Join('\u001e', rounds.Select(r => r.Comment + "\u001d" + string.Join('\u001c', r.Changes.Select(p => ChangeKey(p) + '\u001b' + p.Comment))));
+
+    private static string ChangeKey(ProposedChange p) => $"{p.Copies}x{p.Card}<{string.Join(',', p.Out.Select(o => $"{o.Copies}x{o.Card}"))}{(p.Made ? "+" : "")}";
 
     /// <summary>The messages of a conversation to keep: the player's and Claude's, the newest that fit, texts cut to sane sizes.</summary>
     private static List<ChatMessageDto> KeepChat(IReadOnlyList<ChatMessageDto>? messages)

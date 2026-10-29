@@ -71,6 +71,8 @@ public sealed record DesignResponse(string Status, DesignDto? Design = null, str
 /// Suggest and Improve: the next cards for a deck so far, or swaps for a full one. <paramref name="Pinned"/> stay; <paramref name="Plan"/>
 /// is the deck's plan (none: Claude writes one); at most <paramref name="MaxCopies"/> copies come in; with a <paramref name="Budget"/>
 /// cards the player does not own may be crafted. <paramref name="Request"/> is what the player wants changed, in their words.
+/// <paramref name="Rounds"/> are the earlier rounds of these suggestions the player commented on, oldest first: Claude revises the last
+/// one as the comments ask, for the deck as it is now.
 /// </summary>
 public sealed record SuggestRequest(
     string? Text,
@@ -85,7 +87,17 @@ public sealed record SuggestRequest(
     int MaxCopies,
     string? Request = null,
     IReadOnlyList<Guid>? CollectionIds = null,
-    bool Refresh = false);
+    bool Refresh = false,
+    IReadOnlyList<SuggestRoundDto>? Rounds = null);
+
+/// <summary>
+/// A round of suggestions the player commented on: its changes, each with whether the player made it and their comment on it, and their
+/// <paramref name="Comment"/> on all of them.
+/// </summary>
+public sealed record SuggestRoundDto(IReadOnlyList<CommentedChangeDto> Changes, string? Comment = null);
+
+/// <summary><paramref name="Copies"/> of <paramref name="Card"/> brought in for <paramref name="Out"/>: whether the player made the change, and their comment on it.</summary>
+public sealed record CommentedChangeDto(string Card, int Copies, IReadOnlyList<DeckCardDto> Out, bool Made, string? Comment = null);
 
 /// <summary>The changes in Claude's order, every one checked; the deck's plan as it will be after them; <paramref name="Free"/> slots the deck had.</summary>
 public sealed record ChangesDto(DeckPlanDto Plan, string Colors, IReadOnlyList<ChangeDto> Changes, int Free, IReadOnlyList<string> Dropped, DateTime CreatedAt);

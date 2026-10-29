@@ -210,7 +210,9 @@ public static partial class DesignPrompts
 
     /// <param name="free">Slots the deck has left, for nonland cards when it has no lands yet.</param>
     /// <param name="lands">Lands the deck plays, or will play once its mana base is added.</param>
-    public static string ChangesInput(DeckRequest request, CardPool pool, CardTexts texts, DeckPlan? plan, int free, int lands, bool hasLands, int maxCopies)
+    /// <param name="rounds">Earlier rounds of suggestions the player commented on, oldest first: the question revises the last one.</param>
+    public static string ChangesInput(DeckRequest request, CardPool pool, CardTexts texts, DeckPlan? plan, int free, int lands, bool hasLands, int maxCopies,
+        IReadOnlyList<SuggestRound>? rounds = null)
     {
         var sb = new StringBuilder();
         Header(sb, request, colorsFixed: true);
@@ -224,9 +226,57 @@ public static partial class DesignPrompts
             sb.Append("\nCards the player could craft:\n");
             foreach (var c in crafts) CardPool.Write(sb, c, texts);
         }
-        sb.Append(free > 0 ? "\nSuggest the next cards." : "\nSuggest the changes.");
+        if (rounds is { Count: > 0 }) Rounds(sb, rounds, pool);
+        else sb.Append(free > 0 ? "\nSuggest the next cards." : "\nSuggest the changes.");
         return sb.ToString();
     }
+
+    /// <summary>
+    /// The earlier rounds of suggestions with the player's comments on them, the newest that fit <see cref="MaxConversationChars"/>, and
+    /// how to revise them.
+    /// </summary>
+    private static void Rounds(StringBuilder sb, IReadOnlyList<SuggestRound> rounds, CardPool pool)
+    {
+        var shown = new List<string>();
+        var length = 0;
+        for (var i = rounds.Count - 1; i >= 0; i--)
+        {
+            var round = Round(rounds[i], i + 1, pool);
+            if (shown.Count > 0 && length + round.Length > MaxConversationChars) break;
+            shown.Insert(0, round);
+            length += round.Length;
+        }
+        sb.Append("\nYour earlier suggestions for this deck, oldest first, and the player's comments on them:\n");
+        if (shown.Count < rounds.Count) sb.Append('(').Append(rounds.Count - shown.Count).Append(" earlier rounds are left out.)\n");
+        foreach (var round in shown) sb.Append(round);
+        sb.Append("""
+
+            Revise your suggestions with the player's comments, for the deck as it is now (the changes made are in it):
+            - Follow every comment; where comments disagree, the newest wins.
+            - Keep the changes of the last round that were not made and have no comment, unless a comment asks otherwise.
+            - Change or replace the changes the player commented on as the comments ask; never suggest again a change the player turned down.
+            - Return every change to make now: the ones you keep and the new ones.
+            """);
+    }
+
+    /// <summary>A round of suggestions as Claude reads it back: each change, whether the player made it and their comment on it, then their comment on all of them.</summary>
+    private static string Round(SuggestRound round, int number, CardPool pool)
+    {
+        var sb = new StringBuilder();
+        sb.Append("Round ").Append(number).Append(":\n");
+        if (round.Changes.Count == 0) sb.Append("- No changes.\n");
+        foreach (var p in round.Changes)
+        {
+            sb.Append("- ").Append(Change(p, pool)).Append(": ").Append(p.Made ? "made." : "not made.");
+            if (p.Comment.Length > 0) sb.Append(" The player: \"").Append(Comment(p.Comment, pool)).Append('"');
+            sb.Append('\n');
+        }
+        if (round.Comment.Length > 0) sb.Append("The player on all of them: \"").Append(Comment(round.Comment, pool)).Append("\"\n");
+        return sb.ToString();
+    }
+
+    /// <summary>A comment of the player on one line, its cards by their ids in the question.</summary>
+    private static string Comment(string text, CardPool pool) => Ids(text.ReplaceLineEndings(" ").Trim(), pool);
 
     public static ChangesAnswer ReadChanges(JsonElement answer, CardPool pool)
     {
@@ -242,7 +292,10 @@ public static partial class DesignPrompts
     /// <summary>Part of the cache key of every reply: a new version writes new replies.</summary>
     public const string ChatVersion = "chat-1";
 
-    /// <summary>Most characters of the earlier messages a question shows (about 6k tokens); older ones are left out.</summary>
+    /// <summary>
+    /// Most characters of the earlier messages a question shows (about 6k tokens), or of the earlier rounds of suggestions; older ones are
+    /// left out.
+    /// </summary>
     public const int MaxConversationChars = 24_000;
 
     /// <summary>Most characters of one earlier message a question shows.</summary>
@@ -340,11 +393,13 @@ public static partial class DesignPrompts
         var sb = new StringBuilder();
         sb.Append(turn.Player ? "Player: " : "You: ").Append(Ids(text, pool)).Append('\n');
         if (turn.Proposed.Count > 0)
-            sb.Append("   Changes you proposed: ").Append(string.Join("; ", turn.Proposed.Select(p =>
-                $"{p.Copies} {Ref(p.Card, pool)} in{(p.Out.Count > 0 ? " for " + string.Join(", ", p.Out.Select(o => $"{o.Copies} {Ref(o.Card, pool)}")) : "")}, {(p.Made ? "made" : "not made")}")))
-              .Append(".\n");
+            sb.Append("   Changes you proposed: ").Append(string.Join("; ", turn.Proposed.Select(p => $"{Change(p, pool)}, {(p.Made ? "made" : "not made")}"))).Append(".\n");
         return sb.ToString();
     }
+
+    /// <summary>A change proposed earlier, its cards by id: "2 [[c7]] in for 2 [[c3]]".</summary>
+    private static string Change(ProposedChange p, CardPool pool)
+        => $"{p.Copies} {Ref(p.Card, pool)} in{(p.Out.Count > 0 ? " for " + string.Join(", ", p.Out.Select(o => $"{o.Copies} {Ref(o.Card, pool)}")) : "")}";
 
     /// <summary>Cards named [[Name]] in the app's words, by their ids in the question; names of cards it does not show lose the brackets.</summary>
     private static string Ids(string text, CardPool pool)

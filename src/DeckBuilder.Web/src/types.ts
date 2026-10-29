@@ -341,6 +341,23 @@ export interface SuggestRequest extends DeckSource {
   maxCopies: number;
   request?: string | null;
   refresh?: boolean;
+  /** The earlier rounds of these suggestions the player commented on, oldest first: Claude revises the last one as the comments ask. */
+  rounds?: SuggestRoundDto[] | null;
+}
+
+/** A change of a round of suggestions: whether the player made it, and their comment on it. */
+export interface CommentedChangeDto {
+  card: string;
+  copies: number;
+  out: DeckCardDto[];
+  made: boolean;
+  comment?: string | null;
+}
+
+/** A round of suggestions the player commented on: its changes, and their comment on all of them. */
+export interface SuggestRoundDto {
+  changes: CommentedChangeDto[];
+  comment?: string | null;
 }
 
 /** The changes in Claude's order, every one checked, and the deck's plan as it will be after them. */

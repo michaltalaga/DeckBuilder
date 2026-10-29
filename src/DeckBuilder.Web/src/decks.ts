@@ -1,4 +1,4 @@
-import type { ChangeDto, ChatMessageDto, DeckCardDto, DeckPlanDto } from './types';
+import type { ChangeDto, ChatMessageDto, DeckCardDto, DeckPlanDto, SuggestRoundDto } from './types';
 
 // Decks the player keeps: their colors, and the changes Claude suggests made one at a time.
 
@@ -82,6 +82,22 @@ export function planWithChange(plan: DeckPlanDto | null | undefined, change: Cha
   if (!plan) return null;
   const note = { name: change.card.name, roles: change.roles, why: change.why };
   return planAfter({ ...plan, notes: [...plan.notes.filter((n) => n.name !== note.name), note] }, cards);
+}
+
+/**
+ * A round of suggestions as Claude reads it back to revise it: each change with whether the player made it and their comment on it
+ * (by the change's index; blank is none), and their comment on all of them.
+ */
+export function suggestRound(changes: ChangeDto[], made: number[], comments: Record<number, string>, comment: string): SuggestRoundDto {
+  return {
+    changes: changes.map((c, i) => ({ card: c.card.name, copies: c.copies, out: c.out, made: made.includes(i), comment: comments[i]?.trim() || null })),
+    comment: comment.trim() || null,
+  };
+}
+
+/** Whether the player commented on a round of suggestions: on one of its changes, or on all of them. */
+export function commented(round: SuggestRoundDto): boolean {
+  return !!round.comment || round.changes.some((c) => !!c.comment);
 }
 
 /** Whether two lists hold the same copies of the same cards, in any order. */

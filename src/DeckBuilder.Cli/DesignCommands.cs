@@ -63,7 +63,7 @@ internal static class DesignCommands
                 if (soFar is null) return 2;
                 soFar = soFar with { Pinned = [.. soFar.Pinned, .. parseResult.GetValue(pinOption) ?? []], MaxCopies = parseResult.GetValue(countOption) };
                 request = request with { Format = request.Format ?? format };
-                var changes = await designer.SuggestAsync(request, soFar, collection, ct);
+                var changes = await designer.SuggestAsync(request, soFar, collection, [], ct);
                 Console.WriteLine();
                 Console.WriteLine($"== {changes.Plan.Name} ({Colors.ToCode(changes.Colors)}) · {changes.Plan.Pace} · {(changes.Free > 0 ? $"{changes.Free} free slots" : "full")} ==");
                 Console.WriteLine("Plan: " + changes.Plan.Plan);

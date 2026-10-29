@@ -365,7 +365,7 @@ public class DeckDesignerTests
             }),
         };
         var deck = new DeckSoFar { Cards = [(T["Opt"], 4), (T["Murder"], 4)], Pinned = ["Murder"], MaxCopies = 10 };
-        var changes = await new DeckDesigner(T.Index, T.Texts, claude).SuggestAsync(new DeckRequest { Format = Format.Standard }, deck, Dimir.Owned(T), CancellationToken.None);
+        var changes = await new DeckDesigner(T.Index, T.Texts, claude).SuggestAsync(new DeckRequest { Format = Format.Standard }, deck, Dimir.Owned(T), [], CancellationToken.None);
 
         var input = claude.Questions.Single().Input;
         Assert.Contains("no lands yet", input);
@@ -373,6 +373,7 @@ public class DeckDesignerTests
         Assert.Contains("The deck has no plan yet: write one from its cards.", input);
         Assert.Contains("4 in deck, pinned, 4 owned · Murder", input);
         Assert.DoesNotContain("· Bolt", input);
+        Assert.EndsWith("\nSuggest the next cards.", input);
 
         // Stab comes in, Cave Bat only with the copies owned, then the 10-copy limit leaves Looter 2; Murder is pinned and stays.
         Assert.Equal(["4 Stab", "4 Cave Bat", "2 Looter"], changes.Changes.Select(c => $"{c.Copies} {c.Card.Name}"));
@@ -410,7 +411,7 @@ public class DeckDesignerTests
                 notes = Array.Empty<object>(),
             }),
         };
-        var changes = await new DeckDesigner(T.Index, T.Texts, claude).SuggestAsync(new DeckRequest(), new DeckSoFar { Cards = full, MaxCopies = 8 }, Dimir.Owned(T), CancellationToken.None);
+        var changes = await new DeckDesigner(T.Index, T.Texts, claude).SuggestAsync(new DeckRequest(), new DeckSoFar { Cards = full, MaxCopies = 8 }, Dimir.Owned(T), [], CancellationToken.None);
         Assert.Contains("The deck is full: 60 cards.", claude.Questions.Single().Input);
         Assert.Equal(0, changes.Free);
         Assert.Equal(["3 Terror", "2 Dismal Backwater"], changes.Changes.Select(c => $"{c.Copies} {c.Card.Name}"));
@@ -419,6 +420,64 @@ public class DeckDesignerTests
         // The player's basics change only by the swap that names them.
         Assert.Equal((11, 11), (after.Single(x => x.Card.Name == "Swamp").Copies, after.Single(x => x.Card.Name == "Island").Copies));
         Assert.Contains(changes.Dropped, d => d.StartsWith("Terror cannot come in"));
+    }
+
+    [Fact]
+    public async Task RevisesTheSuggestionsWithThePlayersCommentsOnEveryRound()
+    {
+        // The deck after the second round's lands were made.
+        var deck = new List<(Card, int)> { (T["Opt"], 4), (T["Murder"], 4), (T["Stab"], 4), (T["Drain"], 4), (T["Looter"], 4), (T["Cave Bat"], 4), (T["Refute"], 4), (T["Nighthawk"], 4), (T["Divination"], 4), (T["Dismal Backwater"], 2), (T["Swamp"], 11), (T["Island"], 11) };
+        var claude = new FakeClaude
+        {
+            Answer = (_, input, _) => JsonSerializer.Serialize(new
+            {
+                name = "Dimir",
+                pace = "control",
+                plan = "",
+                engine = Array.Empty<object>(),
+                lands = 24,
+                changes = new object[]
+                {
+                    new { add = Dimir.IdOf(input, "Terror"), copies = 2, remove = new[] { new { card = Dimir.IdOf(input, "Divination"), copies = 2 } }, roles = new[] { "threat" }, why = "A cheap finisher." },
+                },
+                notes = Array.Empty<object>(),
+            }),
+        };
+        IReadOnlyList<SuggestRound> rounds =
+        [
+            new([new ProposedChange("Wurm", 1, [("Opt", 1)], Made: false, Comment: "Too slow.")], "Keep [[Opt]],\nit is my best early play."),
+            new([new ProposedChange("Terror", 3, [("Divination", 3)], Made: false, Comment: " Two are enough. "), new ProposedChange("Dismal Backwater", 2, [("Swamp", 1), ("Island", 1)], Made: true)], ""),
+        ];
+        var changes = await new DeckDesigner(T.Index, T.Texts, claude).SuggestAsync(new DeckRequest(), new DeckSoFar { Cards = deck, MaxCopies = 8 }, Dimir.Owned(T), rounds, CancellationToken.None);
+
+        var input = claude.Questions.Single().Input;
+        string Id(string name) => Dimir.IdOf(input, name);
+        // Every round comes back, oldest first, its cards by their ids in this question, with the changes made and every comment on one line.
+        Assert.Contains("\nYour earlier suggestions for this deck, oldest first, and the player's comments on them:\nRound 1:\n"
+            + $"- 1 [[{Id("Wurm")}]] in for 1 [[{Id("Opt")}]]: not made. The player: \"Too slow.\"\n"
+            + $"The player on all of them: \"Keep [[{Id("Opt")}]], it is my best early play.\"\n"
+            + "Round 2:\n"
+            + $"- 3 [[{Id("Terror")}]] in for 3 [[{Id("Divination")}]]: not made. The player: \"Two are enough.\"\n"
+            + $"- 2 [[{Id("Dismal Backwater")}]] in for 1 [[{Id("Swamp")}]], 1 [[{Id("Island")}]]: made.\n", input);
+        Assert.Contains("Revise your suggestions with the player's comments, for the deck as it is now", input);
+        Assert.EndsWith("Return every change to make now: the ones you keep and the new ones.", input);
+        Assert.DoesNotContain("Suggest the changes.", input);
+        // The revision is checked like any suggestion.
+        Assert.Equal(["2 Terror"], changes.Changes.Select(c => $"{c.Copies} {c.Card.Name}"));
+        Assert.Equal([("Divination", 2)], changes.Changes.Single().Out.Select(o => (o.Card.Name, o.Copies)));
+    }
+
+    [Fact]
+    public void RevisingShowsTheNewestOfManyRounds()
+    {
+        var pool = CardPool.Build(T.Index, Dimir.Owned(T), null, Color.U | Color.B, [(T["Murder"], 4)]);
+        var rounds = Enumerable.Range(1, 40).Select(i => new SuggestRound([new ProposedChange("Opt", 4, [], Made: false, Comment: $"Comment {i}: " + new string('x', 1000))], "")).ToList();
+        var input = DesignPrompts.ChangesInput(new DeckRequest(), pool, T.Texts, null, 56, 24, false, 10, rounds);
+        Assert.Contains("earlier rounds are left out.)", input);
+        Assert.Contains("Round 40:", input);
+        Assert.Contains("Comment 40: ", input);
+        Assert.DoesNotContain("Comment 1: ", input);
+        Assert.True(input.Length < DesignPrompts.MaxConversationChars + 6_000);
     }
 
     [Fact]

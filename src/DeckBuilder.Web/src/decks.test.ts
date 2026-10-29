@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { addCopy, applyChange, changesFit, colorCode, copyLimit, isBasicLand, planAfter, planWithChange, sameCards, withCopies, withLands } from './decks';
+import {
+  addCopy,
+  applyChange,
+  changesFit,
+  colorCode,
+  commented,
+  copyLimit,
+  isBasicLand,
+  planAfter,
+  planWithChange,
+  sameCards,
+  suggestRound,
+  withCopies,
+  withLands,
+} from './decks';
 import { deckList } from './deckTools';
 import type { ChangeDto, ChatMessageDto, DeckCardDto, DeckDto, DeckPlanDto, EntryDto } from './types';
 
@@ -89,6 +103,29 @@ describe('changes proposed in a conversation', () => {
     // Changed otherwise since: no change of the reply fits any more.
     expect(changesFit(reply, withCopies(deck, 'Murder', 3))).toBe(false);
     expect(changesFit({ ...reply, deck: null }, deck)).toBe(false);
+  });
+});
+
+describe('comments on suggestions', () => {
+  it('reads a round back with the changes made and the comments on them', () => {
+    const changes = [change('Stab', 4), change('Murder', 2, [{ name: 'Opt', copies: 2 }]), change('Looter', 3)];
+    const round = suggestRound(changes, [0], { 1: '  too slow ', 2: '   ' }, ' more removal ');
+    expect(round).toEqual({
+      changes: [
+        { card: 'Stab', copies: 4, out: [], made: true, comment: null },
+        { card: 'Murder', copies: 2, out: [{ name: 'Opt', copies: 2 }], made: false, comment: 'too slow' },
+        { card: 'Looter', copies: 3, out: [], made: false, comment: null },
+      ],
+      comment: 'more removal',
+    });
+    expect(commented(round)).toBe(true);
+  });
+
+  it('has nothing to revise until the player comments', () => {
+    const changes = [change('Stab', 4)];
+    expect(commented(suggestRound(changes, [0], { 0: '  ' }, ' '))).toBe(false);
+    expect(commented(suggestRound(changes, [], {}, 'cheaper'))).toBe(true);
+    expect(commented(suggestRound(changes, [], { 0: 'no' }, ''))).toBe(true);
   });
 });
 

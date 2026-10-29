@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
 using DeckBuilder.Api.Data;
+using DeckBuilder.Api.Engine;
 using DeckBuilder.Contracts;
 using DeckBuilder.Core.Llm;
 using Microsoft.Data.Sqlite;
@@ -173,6 +174,47 @@ public class DeckToolsEndpointTests : IClassFixture<ClaudeApiFactory>
         Assert.Contains(changes.Plan.Notes, n => n.Name == "Blood Artist" && n.Why == "Drains on every death.");
 
         using var bad = await client.PostAsync("/api/decks/suggest", JsonContent.Create(request with { MaxCopies = 0 }, ContractsJsonContext.Default.SuggestRequest));
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+    }
+
+    [Fact]
+    public async Task SuggestRevisesTheChangesWithThePlayersComments()
+    {
+        var asked = "";
+        _factory.Claude.Answer = (schema, input) =>
+        {
+            asked = input;
+            return JsonDocument.Parse($$"""
+                {"name":"Sacrifice","pace":"midrange","plan":"Sacrifice creatures for value.","engine":[],"lands":24,
+                 "changes":[{"add":"{{FakeClaude.IdOf(input, "Viscera Seer")}}","copies":2,"remove":[],"roles":["engine"],"why":"The sacrifice outlet."}],
+                 "notes":[]}
+                """).RootElement;
+        };
+        using var client = Client();
+        var request = new SuggestRequest("4 Doom Blade\n4 Viscera Seer\n4 Blood Artist", null, null, "en", "", [new("Doom Blade", 4)], ["Doom Blade"], null, null, 6, "a sacrifice engine");
+        var first = await PostAsync(client, "/api/decks/suggest", request, ContractsJsonContext.Default.SuggestRequest, ContractsJsonContext.Default.ChangesResponse);
+        Assert.Equal("done", (await WaitAsync(client, first.JobId!)).Status);
+        Assert.DoesNotContain("earlier suggestions", asked);
+
+        // The player comments: the question with the round is a new one, and reads the comments back to Claude.
+        var round = new SuggestRoundDto([new CommentedChangeDto("Viscera Seer", 2, [], Made: false, Comment: "Only two, please.")], "  More removal. ");
+        var calls = _factory.Claude.Calls;
+        var revised = await PostAsync(client, "/api/decks/suggest", request with { Rounds = [round] }, ContractsJsonContext.Default.SuggestRequest, ContractsJsonContext.Default.ChangesResponse);
+        Assert.Equal("running", revised.Status);
+        var job = await WaitAsync(client, revised.JobId!);
+        Assert.True(job.Status == "done", job.Error);
+        Assert.Equal(calls + 1, _factory.Claude.Calls);
+        Assert.Contains($"- 2 [[{FakeClaude.IdOf(asked, "Viscera Seer")}]] in: not made. The player: \"Only two, please.\"\n", asked);
+        Assert.Contains("The player on all of them: \"More removal.\"\n", asked);
+        Assert.Equal([("Viscera Seer", 2)], job.Changes!.Changes.Select(c => (c.Card.Name, c.Copies)));
+
+        // The same comments again: the stored revision.
+        var again = await PostAsync(client, "/api/decks/suggest", request with { Rounds = [round] }, ContractsJsonContext.Default.SuggestRequest, ContractsJsonContext.Default.ChangesResponse);
+        Assert.Equal("ready", again.Status);
+        Assert.Equal(calls + 1, _factory.Claude.Calls);
+
+        var tooLong = round with { Changes = [round.Changes[0] with { Comment = new string('x', DeckToolsEndpoints.MaxRequestChars + 1) }] };
+        using var bad = await client.PostAsync("/api/decks/suggest", JsonContent.Create(request with { Rounds = [tooLong] }, ContractsJsonContext.Default.SuggestRequest));
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
     }
 

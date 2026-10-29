@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../api';
 import { saveCustomDeck, signIn, toast } from '../actions';
-import { applyChange, planAfter } from '../decks';
+import { applyChange, commented, planAfter, suggestRound } from '../decks';
 import { deckSource, isArenaFormat, waitForJob } from '../deckTools';
 import { useT } from '../i18n';
 import { readPref, writePref } from '../prefs';
 import { useAppState } from '../store';
-import type { AiStatus, ChangesDto, CustomDeckDto, DeckCardDto, DeckDto, EntryDto } from '../types';
+import type { AiStatus, ChangesDto, CustomDeckDto, DeckCardDto, DeckDto, EntryDto, SuggestRoundDto } from '../types';
 import BudgetPicker, { readBudget, writeBudget } from './BudgetPicker';
+import { CardName } from './CardPreview';
 import ChangeLine, { landsOf } from './ChangeLine';
 import { Icon } from './Icons';
 import QuantityStepper from './QuantityStepper';
@@ -21,7 +22,9 @@ const changeSteps = ['4', '8', '12', '16', '20'] as const;
 /**
  * Suggest and Improve: Claude reads the deck with its plan (and writes one for a deck started by hand) and the player's other cards in
  * its colors, with wildcards cards to craft too, and suggests the next cards while the deck has free slots, swaps once it is full.
- * Every change is checked on the server; here each is made on its own with its button (or all at once), with Undo.
+ * Every change is checked on the server; here each is made on its own with its button (or all at once), with Undo. The player comments on
+ * any change or on all of them, and Claude revises the suggestions: every earlier round, with what was made of it and the comments on it,
+ * goes with the question.
  */
 export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: CustomDeckDto; deck: DeckDto; onOpenEntry: (entry: EntryDto) => void }) {
   const s = useAppState();
@@ -38,6 +41,13 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
   const [result, setResult] = useState<ChangesDto | null>(null);
   /** Changes made from this result, by index. */
   const [done, setDone] = useState<number[]>([]);
+  /** The player's comments on this result's changes, by index, and on all of them. */
+  const [comments, setComments] = useState<Record<number, string>>({});
+  const [comment, setComment] = useState('');
+  /** The earlier rounds this result revises, oldest first. */
+  const [rounds, setRounds] = useState<SuggestRoundDto[]>([]);
+  /** Whether the question asked last revises the suggestions: its progress and errors show under the comments. */
+  const [revising, setRevising] = useState(false);
   const [busy, setBusy] = useState(false);
   const run = useRef(0);
 
@@ -50,13 +60,8 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
 
   if (s.status?.ai === false) return <Alert severity="info">{t('ai.unavailable')}</Alert>;
 
-  async function suggest(refresh = false) {
-    const id = ++run.current;
-    const current = () => run.current === id;
-    setStatus('running');
-    setError(null);
-    setResult(null);
-    setDone([]);
+  /** Claude's changes for the deck as it is now, revising the earlier rounds when there are any; null when there are none (the status says why). */
+  async function ask(earlier: SuggestRoundDto[], refresh: boolean, current: () => boolean): Promise<ChangesDto | null> {
     if (arena) writeBudget(budget);
     if (full) writePref('improve.changes', String(maxChanges));
     else writePref('build.suggest', String(count));
@@ -73,31 +78,63 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
         maxCopies: full ? maxChanges : count,
         request: request.trim() || null,
         refresh,
+        rounds: earlier.length > 0 ? earlier : null,
       });
-      if (!current()) return;
-      if (response.status === 'ready' && response.changes) {
-        setResult(response.changes);
-        setStatus('ready');
-        return;
-      }
+      if (!current()) return null;
+      if (response.status === 'ready' && response.changes) return response.changes;
       if (response.status !== 'running' || !response.jobId) {
         setStatus(response.status);
-        return;
+        return null;
       }
       const job = await waitForJob(response.jobId, () => !current());
-      if (!current()) return;
-      if (job?.status === 'done' && job.changes) {
-        setResult(job.changes);
-        setStatus('ready');
-      } else {
-        setStatus('failed');
-        setError(job?.error ?? null);
-      }
+      if (!current()) return null;
+      if (job?.status === 'done' && job.changes) return job.changes;
+      setStatus('failed');
+      setError(job?.error ?? null);
     } catch (e) {
       if (current()) {
         setStatus('error');
         setError(e instanceof Error ? e.message : String(e));
       }
+    }
+    return null;
+  }
+
+  /** New suggestions; again (refresh) asks the same question anew, with the same earlier rounds. */
+  async function suggest(refresh = false) {
+    const id = ++run.current;
+    const earlier = refresh ? rounds : [];
+    setStatus('running');
+    setError(null);
+    setRevising(false);
+    setResult(null);
+    setDone([]);
+    setComments({});
+    setComment('');
+    setRounds(earlier);
+    const changes = await ask(earlier, refresh, () => run.current === id);
+    if (changes) {
+      setResult(changes);
+      setStatus('ready');
+    }
+  }
+
+  /** Claude revises the suggestions with the player's comments; until the revision comes, they stay as they are. */
+  async function revise() {
+    if (!result) return;
+    const id = ++run.current;
+    const earlier = [...rounds, suggestRound(result.changes, done, comments, comment)];
+    setStatus('running');
+    setError(null);
+    setRevising(true);
+    const changes = await ask(earlier, false, () => run.current === id);
+    if (changes) {
+      setRounds(earlier);
+      setResult(changes);
+      setDone([]);
+      setComments({});
+      setComment('');
+      setStatus('ready');
     }
   }
 
@@ -134,6 +171,53 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
   }
 
   const open = result ? result.changes.map((_, i) => i).filter((i) => !done.includes(i)) : [];
+  const running = status === 'running';
+  const canRevise = !!result && commented(suggestRound(result.changes, done, comments, comment));
+
+  // The question's progress, or why it has no answer: under the comments when it revises the suggestions, under its buttons otherwise.
+  const progress = (
+    <>
+      {running && (
+        <>
+          <Progress className="mt-2" />
+          <p className="muted small mt-1">{t(revising ? 'suggest.revising' : 'suggest.running')}</p>
+        </>
+      )}
+      {status === 'unavailable' && <Alert severity="info" className="mt-2">{t('ai.unavailable')}</Alert>}
+      {status === 'limit' && <Alert severity="warning" className="mt-2">{t('ai.limit')}</Alert>}
+      {status === 'signin' && (
+        <Alert severity="info" className="mt-2">
+          {t('ai.signin')}{' '}
+          <button type="button" className="link-btn" onClick={() => void signIn(window.location.pathname + window.location.search)}>
+            {t('account.signin')}
+          </button>
+        </Alert>
+      )}
+      {(status === 'failed' || status === 'error') && (
+        <Alert severity="error" className="mt-2">
+          {t(revising ? 'suggest.revise.failed' : 'suggest.failed', error ?? '')}
+        </Alert>
+      )}
+    </>
+  );
+
+  // What the player said about the earlier rounds, to look back on.
+  const earlier = rounds.flatMap((r, at) => [
+    ...r.changes
+      .filter((c) => c.comment)
+      .map((c, i) => (
+        <li key={`${at}.${i}`}>
+          {c.copies}× <CardName name={c.card} />: {c.comment}
+        </li>
+      )),
+    ...(r.comment
+      ? [
+          <li key={at}>
+            {t('suggest.earlier.all')}: {r.comment}
+          </li>,
+        ]
+      : []),
+  ]);
 
   return (
     <>
@@ -170,37 +254,17 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
           </label>
         )}
         <div className="row gap-2">
-          <button type="button" className="btn btn-filled" disabled={status === 'running'} onClick={() => void suggest()}>
+          <button type="button" className="btn btn-filled" disabled={running} onClick={() => void suggest()}>
             <Icon name="sparkle" size={18} />
             {t(full ? 'improve.suggest' : 'build.suggest')}
           </button>
           {result && (
-            <button type="button" className="btn btn-text" disabled={status === 'running'} onClick={() => void suggest(true)}>
+            <button type="button" className="btn btn-text" disabled={running} onClick={() => void suggest(true)}>
               {t('suggest.again')}
             </button>
           )}
         </div>
-        {status === 'running' && (
-          <>
-            <Progress className="mt-2" />
-            <p className="muted small mt-1">{t('suggest.running')}</p>
-          </>
-        )}
-        {status === 'unavailable' && <Alert severity="info" className="mt-2">{t('ai.unavailable')}</Alert>}
-        {status === 'limit' && <Alert severity="warning" className="mt-2">{t('ai.limit')}</Alert>}
-        {status === 'signin' && (
-          <Alert severity="info" className="mt-2">
-            {t('ai.signin')}{' '}
-            <button type="button" className="link-btn" onClick={() => void signIn(window.location.pathname + window.location.search)}>
-              {t('account.signin')}
-            </button>
-          </Alert>
-        )}
-        {(status === 'failed' || status === 'error') && (
-          <Alert severity="error" className="mt-2">
-            {t('suggest.failed', error ?? '')}
-          </Alert>
-        )}
+        {!revising && progress}
       </Paper>
 
       {result && (
@@ -220,9 +284,11 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
           ) : (
             <Paper className="paper-tight">
               <div className="row gap-2 px-2 pt-1">
-                <h2 className="subtitle grow">{t('improve.swaps', result.changes.length)}</h2>
+                <h2 className="subtitle grow">
+                  {t('improve.swaps', result.changes.length)} {rounds.length > 0 && <Chip outlined>{t('suggest.revised')}</Chip>}
+                </h2>
                 {open.length > 1 && (
-                  <button type="button" className="btn btn-outlined btn-small" disabled={busy} onClick={() => void make(open)}>
+                  <button type="button" className="btn btn-outlined btn-small" disabled={busy || running} onClick={() => void make(open)}>
                     {t('suggest.all', open.length)}
                   </button>
                 )}
@@ -230,15 +296,17 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
               <p className="muted small px-2 mb-1">{t(result.free > 0 ? 'suggest.help.free' : 'improve.swaps.help', result.free)}</p>
               {result.changes.map((change, i) => (
                 <ChangeLine
-                  key={i}
+                  key={`${result.createdAt}.${i}`}
                   change={change}
                   deck={deck}
                   made={done.includes(i)}
-                  disabled={busy}
+                  disabled={busy || running}
                   action={t(change.out.length > 0 ? 'improve.swap.replace' : 'improve.swap.add')}
                   doneText={t('suggest.done')}
                   onMake={() => void make([i])}
                   onOpenEntry={onOpenEntry}
+                  comment={comments[i] ?? ''}
+                  onComment={(text) => setComments((c) => ({ ...c, [i]: text }))}
                 />
               ))}
             </Paper>
@@ -258,6 +326,34 @@ export default function SuggestPanel({ custom, deck, onOpenEntry }: { custom: Cu
               </ul>
             </details>
           )}
+          <Paper>
+            {earlier.length > 0 && (
+              <details className="details mb-2">
+                <summary className="muted small">{t('suggest.earlier', earlier.length)}</summary>
+                <ul className="small muted">{earlier}</ul>
+              </details>
+            )}
+            <label className="field mb-2">
+              <span>{t('suggest.comments')}</span>
+              <textarea
+                className="textarea suggest-comments"
+                rows={2}
+                value={comment}
+                maxLength={1000}
+                disabled={busy || running}
+                placeholder={t('suggest.comments.placeholder')}
+                onChange={(e) => setComment(e.target.value)}
+              />
+            </label>
+            <div className="wrap gap-2">
+              <button type="button" className="btn btn-filled" disabled={busy || running || !canRevise} onClick={() => void revise()}>
+                <Icon name="sparkle" size={18} />
+                {t('suggest.revise')}
+              </button>
+              <span className="muted small grow">{t('suggest.revise.help')}</span>
+            </div>
+            {revising && progress}
+          </Paper>
         </>
       )}
     </>

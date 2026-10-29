@@ -79,7 +79,11 @@ the question that decides the swaps, with their rules text.
 cards stay, the deck's stored plan is the brief (a deck started by hand gets a plan written by Claude), free
 slots fill first and a full deck gets swaps. Every change is checked against the deck the ones before it
 left. **Improve** is Suggest on a finished deck: swaps only, from owned cards and, with wildcards, cards to
-craft, each with its own button.
+craft, each with its own button. The player comments on any suggested change, or on all of them, and Claude
+**revises** the suggestions: the same question for the deck as it is now, with every earlier round (each change,
+whether the player made it, and the comments; the newest rounds that fit about 24k characters). Claude keeps the
+changes nobody commented on, changes or replaces the ones commented on, never brings back one the player turned
+down, and the revision goes through the same checks.
 **What can I build?** gives six to ten ideas from the whole collection (name, colors, pace, pitch, key
 cards); picking one runs Build with its request and colors.
 **Ask** is a conversation about a deck. Every message goes with the deck as Suggest sees it (every card with
@@ -93,7 +97,8 @@ message was about, and nothing is made until the player presses its Apply; once 
 reply's changes no longer apply and the page says to ask again.
 
 Answers are stored in the database by the hash of everything they were asked from (prompt version, model,
-index version, language, request, format, colors, budget, deck, plan, the conversation and the collection) and
+index version, language, request, format, colors, budget, deck, plan, the conversation, the comments on earlier
+suggestions and the collection) and
 shared by every user, so the same question is never asked twice. A question runs as a job the page polls, so the
 player can leave the page meanwhile. When the server has sign-in, only signed-in users can have answers
 written, each within a daily limit. Without Claude on the server, the Decks page says so: there is no
@@ -111,7 +116,9 @@ other deck builder.
   the account on sign-in, and whenever the app starts with an account (the local account too).
 - **A deck from nothing**: start an empty deck, pick its format and colors, add cards by name (each is
   pinned: suggestions never cut it), and ask Claude for the next cards — five, ten, or as many as fit, and
-  in your words what should change. Searching offers a page of 100 hits at a time as rows or card images,
+  in your words what should change. Comment on any suggested change, or on all of them, and **Revise with my
+  comments** asks again with what you said; the changes you made stay in the deck, and your earlier comments
+  keep counting in later rounds. Searching offers a page of 100 hits at a time as rows or card images,
   every card or only the ones you own (with the copies you have), and only cards the deck's format allows.
   Lands are never added behind your back: "Add a mana base" fills them in as your own cards, and you edit
   them, basic lands too (any number of copies), like any other card.

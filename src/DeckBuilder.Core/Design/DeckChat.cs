@@ -6,8 +6,11 @@ namespace DeckBuilder.Core.Design;
 /// </summary>
 public sealed record ChatTurn(bool Player, string Text, IReadOnlyList<ProposedChange> Proposed);
 
-/// <summary>A change Claude proposed earlier in a conversation, by card name: copies brought in, copies taken out, and whether the player made it.</summary>
-public sealed record ProposedChange(string Card, int Copies, IReadOnlyList<(string Card, int Copies)> Out, bool Made);
+/// <summary>
+/// A change Claude proposed earlier, in a conversation or a round of suggestions, by card name: copies brought in, copies taken out,
+/// whether the player made it, and the player's comment on it (empty: none).
+/// </summary>
+public sealed record ProposedChange(string Card, int Copies, IReadOnlyList<(string Card, int Copies)> Out, bool Made, string Comment = "");
 
 /// <summary>
 /// Claude's reply in a conversation about a deck: its text, cards named as [[Card Name]], and the changes it proposes, every one checked

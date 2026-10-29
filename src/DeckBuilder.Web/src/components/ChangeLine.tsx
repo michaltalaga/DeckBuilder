@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useT } from '../i18n';
 import type { ChangeDto, DeckDto, EntryDto } from '../types';
 import { cardPreview, cardTap, imageByName } from './CardPreview';
@@ -28,7 +29,7 @@ export function landsOf(deck: DeckDto, change: ChangeDto): (name: string) => boo
 
 /**
  * One change Claude proposes: the copies that go out (or the free slots it fills), the card that comes in, the button that makes it,
- * whether its copies are owned or crafted, the card's roles and why.
+ * whether its copies are owned or crafted, the card's roles and why; with onComment, the player's comment on it.
  */
 export default function ChangeLine({
   change,
@@ -39,6 +40,8 @@ export default function ChangeLine({
   doneText,
   onMake,
   onOpenEntry,
+  comment,
+  onComment,
 }: {
   change: ChangeDto;
   deck: DeckDto;
@@ -50,8 +53,14 @@ export default function ChangeLine({
   doneText: string;
   onMake: () => void;
   onOpenEntry: (entry: EntryDto) => void;
+  /** The player's comment on the change, for Claude to revise the suggestions with. */
+  comment?: string;
+  onComment?: (comment: string) => void;
 }) {
   const t = useT();
+  // The comment box opens from its link and stays while it holds a comment.
+  const [writing, setWriting] = useState(false);
+  const commenting = !!onComment && (writing || !!comment);
   const entries = [...deck.creatures, ...deck.spells, ...deck.lands];
   const entryOf = (name: string) => entries.find((e) => e.name === name);
   const thumb = (image?: string | null) =>
@@ -100,11 +109,30 @@ export default function ChangeLine({
             {t('role.' + r)}
           </span>
         ))}
+        {onComment && !commenting && (
+          <button type="button" className="link-btn swap-comment-btn" disabled={disabled} onClick={() => setWriting(true)}>
+            <Icon name="comment" size={14} />
+            {t('suggest.comment')}
+          </button>
+        )}
       </span>
       {change.why && (
         <span className="addition-why">
           <Icon name="sparkle" size={14} /> {change.why}
         </span>
+      )}
+      {onComment && commenting && (
+        <input
+          className="input swap-comment"
+          value={comment ?? ''}
+          maxLength={400}
+          autoFocus={!comment}
+          disabled={disabled}
+          placeholder={t('suggest.comment.placeholder')}
+          aria-label={t('suggest.comment.label', change.card.name)}
+          onChange={(e) => onComment(e.target.value)}
+          onBlur={() => setWriting(false)}
+        />
       )}
     </div>
   );

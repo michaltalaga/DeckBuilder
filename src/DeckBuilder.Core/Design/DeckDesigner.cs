@@ -49,6 +49,12 @@ public sealed class DeckChanges
 }
 
 /// <summary>
+/// An earlier round of suggestions for a deck that the player commented on: its changes, each with whether the player made it and their
+/// comment on it, and their <see cref="Comment"/> on the round as a whole (empty: none). Claude revises the last round with the comments.
+/// </summary>
+public sealed record SuggestRound(IReadOnlyList<ProposedChange> Changes, string Comment);
+
+/// <summary>
 /// Builds and changes decks with Claude from the player's own cards. Claude reads the full rules text of every card in reach and
 /// designs the deck (a plan, an engine of enablers and payoffs, every spell with its role); the app checks the rules (copies owned or
 /// crafted within the wildcards, 60 cards, legality, colors), builds the mana base, checks the curve, the sources and the roles, and
@@ -110,7 +116,7 @@ public sealed class DeckDesigner
             return Done(deck, plan, first, request, owned, [], []);
 
         // Crafting: the deck from owned cards, with swaps for cards the player could craft.
-        var changes = await ChangesAsync(request, new DeckSoFar { Cards = deck.Cards, Plan = plan, Colors = deck.Colors, MaxCopies = 60 }, collection, crafting: true, ct);
+        var changes = await ChangesAsync(request, new DeckSoFar { Cards = deck.Cards, Plan = plan, Colors = deck.Colors, MaxCopies = 60 }, collection, crafting: true, [], ct);
         var list = DeckLists.Apply(deck.Cards, changes.Changes);
         var crafted = deck with { Cards = list };
         return Done(crafted, changes.Plan.WithNotes([], list.Select(x => x.Card.Name).ToHashSet()), first, request, owned, changes.Changes, changes.Dropped);
@@ -253,14 +259,17 @@ public sealed class DeckDesigner
     /// The next cards for a deck so far, or swaps for a full one (Improve): Claude reads the deck with its plan (writing one for a deck
     /// started by hand) and the player's other cards in its colors; with wildcards, cards to craft too. Every change is checked: pinned
     /// cards stay, copies owned or crafted within the wildcards, at most 4, free slots filled first, a full deck stays at its size.
+    /// With earlier <paramref name="rounds"/> of suggestions the player commented on, Claude revises the last one as the comments ask,
+    /// for the deck as it is now.
     /// </summary>
-    public Task<DeckChanges> SuggestAsync(DeckRequest request, DeckSoFar deck, Collection collection, CancellationToken ct)
+    public Task<DeckChanges> SuggestAsync(DeckRequest request, DeckSoFar deck, Collection collection, IReadOnlyList<SuggestRound> rounds, CancellationToken ct)
     {
         _calls = 0;
-        return ChangesAsync(request, deck, collection, crafting: request.Budget.Total > 0, ct);
+        return ChangesAsync(request, deck, collection, crafting: request.Budget.Total > 0, rounds, ct);
     }
 
-    private async Task<DeckChanges> ChangesAsync(DeckRequest request, DeckSoFar deck, Collection collection, bool crafting, CancellationToken ct)
+    private async Task<DeckChanges> ChangesAsync(DeckRequest request, DeckSoFar deck, Collection collection, bool crafting, IReadOnlyList<SuggestRound> rounds,
+        CancellationToken ct)
     {
         var colors = ColorsOf(deck, request);
         Color? within = colors == Color.None ? null : colors;
@@ -277,8 +286,9 @@ public sealed class DeckDesigner
 
         var pool = CardPool.Build(_index, collection, request.Format, within, deck.Cards, deck.Pinned, crafts, budget: crafting ? request.Budget : null);
         var (free, plannedLands, hasLands, maxCopies) = Slots(deck);
-        var input = DesignPrompts.ChangesInput(request with { Colors = within }, pool, _texts, deck.Plan, free, plannedLands, hasLands, maxCopies);
-        Report($"Claude {(free > 0 ? "picks the next cards" : "suggests changes")} from {pool.Cards.Count} cards (about {input.Length / 4000}k tokens)");
+        var input = DesignPrompts.ChangesInput(request with { Colors = within }, pool, _texts, deck.Plan, free, plannedLands, hasLands, maxCopies, rounds);
+        var what = rounds.Count > 0 ? "revises its suggestions with the player's comments" : free > 0 ? "picks the next cards" : "suggests changes";
+        Report($"Claude {what} from {pool.Cards.Count} cards (about {input.Length / 4000}k tokens)");
         var answer = DesignPrompts.ReadChanges(await AskAsync(DesignPrompts.ChangesSystem(request.Language, crafting && pool.Cards.Any(x => x.CraftRarity is not null)),
             DesignPrompts.ChangesSchema(pool.Ids), input, ct), pool);
 

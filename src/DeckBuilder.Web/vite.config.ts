@@ -34,7 +34,15 @@ export default defineConfig({
             options: {
               cacheName: 'card-images',
               expiration: { maxEntries: 600, maxAgeSeconds: 30 * 24 * 60 * 60 },
-              cacheableResponse: { statuses: [0, 200] },
+              // Card images are asked for with CORS (crossOrigin="anonymous"). An opaque copy, from a request without it, cannot
+              // answer one and the image breaks, so only CORS copies are cached, and an opaque copy cached before is fetched again.
+              cacheableResponse: { statuses: [200] },
+              plugins: [
+                {
+                  cachedResponseWillBeUsed: async ({ request, cachedResponse }) =>
+                    cachedResponse?.type === 'opaque' && request.mode !== 'no-cors' ? null : cachedResponse,
+                },
+              ],
             },
           },
         ],

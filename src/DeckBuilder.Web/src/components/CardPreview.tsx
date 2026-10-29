@@ -185,8 +185,8 @@ export default function CardPreview() {
       <div ref={box} popover="manual" className="card-preview" style={style} aria-hidden="true">
         {visible && (
           <>
-            <img src={shown.front} alt="" width={width} height={height} onError={() => setFailed(true)} />
-            {shown.back && <img src={shown.back} alt="" width={width} height={height} />}
+            <img src={shown.front} alt="" width={width} height={height} crossOrigin="anonymous" onError={() => setFailed(true)} />
+            {shown.back && <img src={shown.back} alt="" width={width} height={height} crossOrigin="anonymous" />}
           </>
         )}
       </div>
@@ -211,7 +211,7 @@ export default function CardPreview() {
             {openFailed ? (
               <p className="card-pin-name">{opened.name}</p>
             ) : (
-              <img className="card-pin-image" src={face} alt={opened.name} decoding="async" onError={() => setOpenFailed(true)} />
+              <img className="card-pin-image" src={face} alt={opened.name} decoding="async" crossOrigin="anonymous" onError={() => setOpenFailed(true)} />
             )}
             <div className="card-pin-actions">
               {opened.back && !openFailed && (
